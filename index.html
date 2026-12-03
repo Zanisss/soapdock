@@ -734,6 +734,8 @@
 const SUPABASE_URL  = "https://eureoeibnffqqupqynsl.supabase.co";
 const SUPABASE_ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV1cmVvZWlibmZmcXF1cHF5bnNsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODEwNDA3NzEsImV4cCI6MjA5NjYxNjc3MX0.U6NBONS7pWbw5v9cMJf2-K9u-ToS97FP7jGilg2682g";
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON);
+// today's date in Central time (Black Bow Market), as YYYY-MM-DD
+function localToday(){return new Intl.DateTimeFormat('en-CA',{timeZone:'America/Chicago'}).format(new Date());}
 
 // ---- THEMES (Dock standard four; preference follows the logged-in user) ----
 const THEMES={
@@ -980,7 +982,7 @@ function fillMoldSelect(sel,selId){sel.innerHTML=MOLD.map(m=>`<option value="${m
 function renderMake(){
   const curR=$('#mkRecipe').value;fillRecipeSelect($('#mkRecipe'));if(curR)$('#mkRecipe').value=curR;
   const curM=$('#mkMold').value;fillMoldSelect($('#mkMold'));if(curM)$('#mkMold').value=curM;
-  if(!$('#mkDate').value){$('#mkDate').value=new Date().toISOString().slice(0,10);}
+  if(!$('#mkDate').value){$('#mkDate').value=localToday();}
   if(!$('#mkReady').value&&$('#mkDate').value)$('#mkReady').value=addDays($('#mkDate').value,CURE_DAYS);
   updateMkCureHints();
   fillAddinPickers();
@@ -1106,9 +1108,9 @@ $('#mkSave').onclick=async()=>{
 
 // ---- BATCH HISTORY ----
 const CURE_DAYS=28, PH_CHECK_1=21, PH_CHECK_2=28;
-function addDays(d,n){if(!d)return'';const t=new Date(d+'T00:00:00');t.setDate(t.getDate()+n);return t.toISOString().slice(0,10);}
+function addDays(d,n){if(!d)return'';const t=new Date(d+'T00:00:00Z');t.setUTCDate(t.getUTCDate()+n);return t.toISOString().slice(0,10);}
 function fmtMD(d){if(!d)return'—';const t=new Date(d+'T00:00:00');return (t.getMonth()+1)+'/'+t.getDate();}
-function todayStr(){return new Date().toISOString().slice(0,10);}
+function todayStr(){return localToday();}
 function readyDate(b){return b.earliest_ready||addDays(b.made_on,CURE_DAYS);}
 function latestPh(b){const t=(b.ph_tests||[]).slice().sort((a,c)=>(a.date||'').localeCompare(c.date||''));
   if(t.length)return t[t.length-1];
@@ -2006,7 +2008,7 @@ window.delIng=async id=>{if(!confirm('Delete this ingredient and its purchases?'
 $('#iClear').onclick=clearIngForm;
 function clearIngForm(){editIng=null;$('#iName').value='';$('#iCat').value='oil';$('#iSap').value='0';$('#iUnit').value='g';$('#iBuffer').value='10';$('#iCat').onchange();$('#ingFormTitle').textContent='New ingredient';$('#iClear').style.display='none';}
 
-window.openIngredient=id=>{openIng=id;$('#ingListWrap').style.display='none';$('#ingDetailWrap').style.display='block';$('#pDate').value=new Date().toISOString().slice(0,10);renderIngDetail();};
+window.openIngredient=id=>{openIng=id;$('#ingListWrap').style.display='none';$('#ingDetailWrap').style.display='block';$('#pDate').value=localToday();renderIngDetail();};
 $('#ingBack').onclick=()=>{openIng=null;$('#ingDetailWrap').style.display='none';$('#ingListWrap').style.display='block';};
 function renderIngDetail(){
   const ing=ingById(openIng);if(!ing){$('#ingBack').click();return;}
@@ -2303,7 +2305,7 @@ window.logPurchaseFromPL=async id=>{
     document.querySelector('[data-v="ingredients"]').classList.add('on');
     $$('.view').forEach(v=>v.classList.remove('on'));$('#v-ingredients').classList.add('on');
     openIngredient(_i.id);
-    setTimeout(()=>{$('#pDate').value=new Date().toISOString().slice(0,10);
+    setTimeout(()=>{$('#pDate').value=localToday();
       document.querySelector('#ingDetailWrap .card').scrollIntoView({behavior:'smooth'});
       toast('Enter package size and price, then Add purchase');},50);
     return;
@@ -2327,7 +2329,7 @@ window.logPurchaseFromPL=async id=>{
       // Ingredient existed by name match but PL row wasn't linked — link it for next time
       await sb.from('price_list').update({ingredient_id:ing.id}).eq('id',p.id);
     }
-    const prec={ingredient_id:ing.id,vendor:p.supplier||'',bought_on:new Date().toISOString().slice(0,10),pkg_size:num(p.pkg_size),pkg_unit:(p.pkg_unit||'').toLowerCase(),price_paid:_price};
+    const prec={ingredient_id:ing.id,vendor:p.supplier||'',bought_on:localToday(),pkg_size:num(p.pkg_size),pkg_unit:(p.pkg_unit||'').toLowerCase(),price_paid:_price};
     const{error:pe}=await sb.from('purchases').insert(prec);
     if(pe){toast('Error logging purchase: '+pe.message);return;}
     toast('Purchase logged: '+p.pkg_size+' '+p.pkg_unit+' @ $'+_price.toFixed(2)+' \u2014 on hand updated');
@@ -2344,7 +2346,7 @@ window.logPurchaseFromPL=async id=>{
     openIngredient(ing.id);
     setTimeout(()=>{
       $('#pVendor').value=p.supplier||'';
-      $('#pDate').value=new Date().toISOString().slice(0,10);
+      $('#pDate').value=localToday();
       $('#pSize').value=p.pkg_size||'';
       // Match the purchase form's unit dropdown (gallon/fl_oz/ml/l/lb/oz/kg/g/each) to the PL unit
       const pu=$('#pUnit');
@@ -3246,7 +3248,7 @@ function restore(sku){return setStatus(sku,'ACTIVE');}
 function renderCuring(){
   const c=ST.cure;
   $('#stk-n-cure').textContent=c.length;
-  $('#stk-cure').innerHTML=c.length?c.map(b=>{const ready=b.earliest_ready;const late=ready&&ready<=new Date().toISOString().slice(0,10);
+  $('#stk-cure').innerHTML=c.length?c.map(b=>{const ready=b.earliest_ready;const late=ready&&ready<=localToday();
     return `<div class="stk-tile"><div class="nm">${esc(b.shopify_title||b.batch_name||b.recipe_name)}<span class="ln">ready ${ready?fmtMD(ready):'—'} · made ${fmtMD(b.made_on)}${b.release_status==='releasing'?' · releasing…':''}</span>${b.release_note&&b.release_note.indexOf('failed')>=0?`<span class="ln" style="color:var(--bad)">${esc(b.release_note)}</span>`:''}<div><button class="stk-act" data-cure-edit="${b.id}">edit count</button> · <button class="stk-act" data-cure-now="${b.id}">release now</button> · <button class="stk-act" data-cure-skip="${b.id}">skip</button></div></div><div class="q">+${Math.round(b.release_bars??b.bars_made)}</div></div>`;}).join('')
     :'<span class="dim">Nothing curing. Log a batch on Make a Batch and pick its Shopify product — the bars are added to Shopify automatically after 4 weeks.</span>';
   Array.from(document.querySelectorAll('[data-cure-now]')).forEach(x=>x.onclick=()=>cureAct(x.dataset.cureNow,'release'));
