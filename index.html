@@ -3158,7 +3158,7 @@ if(navBtn){const prev=navBtn.onclick;navBtn.addEventListener('click',()=>open())
 (function(){
 'use strict';
 const LOW_MAX=6; // 1..6 = low, 7+ = good
-var ST={items:[],retired:{},at:null,line:'Soap',busy:false,show:{out:false,good:true,ret:false}};
+var ST={items:[],at:null,line:'Soap',busy:false,show:{out:false,good:true,ret:false}};
 async function call(body){
   const{data:{session}}=await sb.auth.getSession();
   if(!session) throw new Error('Not signed in');
@@ -3171,7 +3171,7 @@ async function call(body){
 }
 function tile(i,showLine,act){
   const over=i.qty<0;
-  const btn=act==='retire'?`<button class="stk-act" data-retire="${esc(i.sku)}">retire</button>`:act==='restore'?`<button class="stk-act" data-restore="${esc(i.sku)}">bring back</button>`:'';
+  const btn=act==='retire'?`<button class="stk-act" data-retire="${esc(i.sku)}">retire</button>`:act==='restore'?`<button class="stk-act" data-restore="${esc(i.sku)}">make active</button>`:'';
   return `<div class="stk-tile${over?' over':''}" title="${esc(i.sku)}"><div class="nm">${esc(i.scent)}${showLine?`<span class="ln">${esc(i.line)}</span>`:''}${btn?'<div>'+btn+'</div>':''}</div><div class="q">${i.qty}</div></div>`;
 }
 function oversold(){return ST.items.filter(i=>i.qty<0).sort((a,b)=>a.qty-b.qty);}
@@ -3191,7 +3191,8 @@ function setVis(k){
 function render(){
   const order=['Soap','Wax melt','Lotion bar & balm','Car diffuser','Bath soak'];
   const lines=[...order.filter(l=>ST.items.some(i=>i.line===l)),...Array.from(new Set(ST.items.map(i=>i.line))).filter(l=>!order.includes(l)).sort(),'All'];
-  const live=ST.items.filter(i=>!ST.retired[i.sku]);
+  const isRet=i=>i.status==='ARCHIVED';
+  const live=ST.items.filter(i=>!isRet(i));
   $('#stk-pills').innerHTML=lines.map(l=>{const n=l==='All'?live.length:live.filter(i=>i.line===l).length;
     return `<button data-l="${esc(l)}" class="${l===ST.line?'on':''}">${esc(l)} · ${n}</button>`;}).join('');
   Array.from(document.querySelectorAll('#stk-pills button')).forEach(b=>b.onclick=()=>{ST.line=b.dataset.l;render();});
@@ -3202,12 +3203,12 @@ function render(){
   const out=list.filter(i=>i.qty<=0).sort((a,b)=>(a.qty<0||b.qty<0)?a.qty-b.qty:az(a,b));
   const low=list.filter(i=>i.qty>=1&&i.qty<=LOW_MAX).sort((a,b)=>a.qty-b.qty||az(a,b));
   const good=list.filter(i=>i.qty>LOW_MAX).sort(az);
-  const ret=ST.items.filter(i=>ST.retired[i.sku]&&inLine(i)).sort(az);
+  const ret=ST.items.filter(i=>isRet(i)&&inLine(i)).sort(az);
   const none='<span class="dim">Nothing here</span>';
   $('#stk-low').innerHTML=low.map(i=>tile(i,showLine)).join('')||none;
   $('#stk-out').innerHTML=out.map(i=>tile(i,showLine,'retire')).join('')||none;
   $('#stk-good').innerHTML=good.map(i=>tile(i,showLine)).join('')||none;
-  $('#stk-ret').innerHTML=ret.map(i=>tile(i,showLine,'restore')).join('')||'<span class="dim">No retired scents. Use "retire" on an out-of-stock scent Jen won\'t make again.</span>';
+  $('#stk-ret').innerHTML=ret.map(i=>tile(i,showLine,'restore')).join('')||'<span class="dim">No retired scents. "Retire" archives a product in Shopify (off the website); "make active" puts it back.</span>';
   $('#stk-n-out').textContent=out.length;$('#stk-n-low').textContent=low.length;$('#stk-n-good').textContent=good.length;$('#stk-n-ret').textContent=ret.length;
   ['out','good','ret'].forEach(setVis);
   const ov=ST.items.filter(i=>i.qty<0);
@@ -3216,26 +3217,24 @@ function render(){
   Array.from(document.querySelectorAll('[data-retire]')).forEach(b=>b.onclick=()=>retire(b.dataset.retire));
   Array.from(document.querySelectorAll('[data-restore]')).forEach(b=>b.onclick=()=>restore(b.dataset.restore));
 }
-async function loadRetired(){
-  const r=await sb.from('stock_retired').select('sku');
-  if(!r.error){ST.retired={};(r.data||[]).forEach(x=>ST.retired[x.sku]=true);}
+async function setStatus(sku,status){
+  const it=ST.items.find(i=>i.sku===sku); if(!it) return;
+  const msg=status==='ARCHIVED'
+    ?`Retire ${it.name}?\n\nThis archives it in Shopify: it comes off the website and all sales channels. You can make it active again anytime from Retired.`
+    :`Make ${it.name} active again?\n\nIt goes back on the website (check it's still published to Online Store and POS).`;
+  if(!confirm(msg)) return;
+  try{
+    await call({action:'setStatus',product_id:it.product_id,status});
+    ST.items.filter(i=>i.product_id===it.product_id).forEach(i=>i.status=status);
+    toast(status==='ARCHIVED'?'Retired '+it.scent:'Made active: '+it.scent); render();
+  }catch(e){toast('Failed: '+e.message);}
 }
-async function retire(sku){
-  const it=ST.items.find(i=>i.sku===sku);
-  const{data:{session}}=await sb.auth.getSession();
-  const{error}=await sb.from('stock_retired').insert({sku,name:it?it.name:null,retired_by:session?.user?.email||null});
-  if(error){toast('Could not retire: '+error.message);return;}
-  ST.retired[sku]=true; toast('Retired '+(it?it.scent:sku)); render();
-}
-async function restore(sku){
-  const{error}=await sb.from('stock_retired').delete().eq('sku',sku);
-  if(error){toast('Could not restore: '+error.message);return;}
-  delete ST.retired[sku]; toast('Brought back'); render();
-}
+function retire(sku){return setStatus(sku,'ARCHIVED');}
+function restore(sku){return setStatus(sku,'ACTIVE');}
 async function load(){
   if(ST.busy) return; ST.busy=true;
   const s=document.getElementById('stk-status'); if(s){s.textContent='Loading stock from Shopify…';s.style.color='';}
-  try{ const r=await call({action:'stock'}); await loadRetired(); ST.items=r.items||[]; ST.at=r.at; if(s) s.textContent=''; render(); alerts(); }
+  try{ const r=await call({action:'stock'}); ST.items=r.items||[]; ST.at=r.at; if(s) s.textContent=''; render(); alerts(); }
   catch(e){ if(s){s.textContent='Could not load stock: '+e.message;s.style.color='var(--bad)';} }
   finally{ ST.busy=false; }
 }
