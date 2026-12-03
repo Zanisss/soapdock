@@ -159,20 +159,24 @@
 .ing-head:hover td{background:var(--panel2)}
 .ing-head .ichev{display:inline-block;font-size:9px;color:var(--dim);margin-right:8px;transition:transform .15s}
 .ing-tbody:not(.collapsed) .ichev{transform:rotate(90deg)}
-  .stk-cols{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
-  @media(max-width:900px){.stk-cols{grid-template-columns:1fr}}
-  .stk-col{border-radius:10px;padding:14px;border:1px solid}
-  .stk-col h3{margin:0 0 10px!important;font-size:13px!important;display:flex;justify-content:space-between}
-  .stk-out{background:rgba(224,108,117,.10);border-color:var(--bad)} .stk-out h3{color:var(--bad)!important}
-  .stk-low{background:rgba(224,164,88,.10);border-color:var(--warn)} .stk-low h3{color:var(--warn)!important}
-  .stk-good{background:rgba(86,197,150,.10);border-color:var(--good)} .stk-good h3{color:var(--good)!important}
-  .stk-grid{display:flex;flex-wrap:wrap;gap:6px}
-  .stk-tile{background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:6px 9px;font-size:12.5px;display:flex;gap:8px;align-items:center}
-  .stk-tile b{font-family:var(--mono)}
-  .stk-tile .ln{color:var(--dim);font-size:10.5px;font-family:var(--mono)}
-  .stk-tile.over{border-color:var(--bad);background:rgba(224,108,117,.25)}
-  .stk-tag{background:var(--bad);color:#fff;border-radius:9px;padding:0 7px;font-size:10.5px;font-family:var(--mono);font-weight:700}
-  .stk-pills button{background:transparent;border:1px solid var(--line);color:var(--dim);padding:5px 11px;border-radius:14px;font-family:var(--mono);font-size:12px}
+  .stk-sec{border:1px solid;border-radius:10px;padding:14px 16px;margin-bottom:14px}
+  .stk-hd{display:flex;justify-content:space-between;align-items:center;font-family:var(--mono);font-size:13px;font-weight:600;text-transform:uppercase;letter-spacing:.5px}
+  .stk-hd .n{font-size:20px;margin-left:8px}
+  .stk-low{background:rgba(224,164,88,.08);border-color:var(--warn)} .stk-low .stk-hd{color:var(--warn)}
+  .stk-out{background:rgba(224,108,117,.08);border-color:var(--bad)} .stk-out .stk-hd{color:var(--bad)}
+  .stk-good{background:rgba(86,197,150,.08);border-color:var(--good)} .stk-good .stk-hd{color:var(--good)}
+  .stk-ret{background:transparent;border-color:var(--line)} .stk-ret .stk-hd{color:var(--dim)}
+  .stk-tog{color:var(--dim);font-size:11px;cursor:pointer;text-decoration:underline;text-transform:none;font-weight:400}
+  .stk-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px;margin-top:12px}
+  .stk-tile{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:9px 12px;display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:48px}
+  .stk-tile .nm{font-size:14px;line-height:1.25}
+  .stk-tile .ln{display:block;color:var(--dim);font-size:10.5px;font-family:var(--mono)}
+  .stk-tile .q{font-family:var(--mono);font-size:22px;font-weight:700;min-width:30px;text-align:right}
+  .stk-low .q{color:var(--warn)} .stk-good .q{color:var(--good)} .stk-out .q{color:var(--bad)}
+  .stk-tile.over{border-color:var(--bad);background:rgba(224,108,117,.22)}
+  .stk-act{background:none;border:none;color:var(--dim);font-size:10.5px;font-family:var(--mono);text-decoration:underline;padding:0;margin-top:2px;cursor:pointer}
+  .stk-act:hover{color:var(--txt)}
+  .stk-pills button{background:transparent;border:1px solid var(--line);color:var(--dim);padding:6px 13px;border-radius:14px;font-family:var(--mono);font-size:12.5px}
   .stk-pills button.on{color:var(--accent);border-color:var(--accent)}
   .stk-alert{background:rgba(224,108,117,.15);border:1px solid var(--bad);color:var(--txt);border-radius:10px;padding:12px 16px;margin-bottom:18px;cursor:pointer}
   .stk-alert b{color:var(--bad)}
@@ -257,11 +261,10 @@
       <div class="dim mono" id="stk-status" style="font-size:12px;margin-top:8px"></div>
     </div>
     <div id="stk-over"></div>
-    <div class="stk-cols">
-      <div class="stk-col stk-out"><h3><span>Out of stock</span><span id="stk-n-out">0</span></h3><div class="stk-grid" id="stk-out"></div></div>
-      <div class="stk-col stk-low"><h3><span>Low · 1 to 6</span><span id="stk-n-low">0</span></h3><div class="stk-grid" id="stk-low"></div></div>
-      <div class="stk-col stk-good"><h3><span>Good · 7+</span><span id="stk-n-good">0</span></h3><div class="stk-grid" id="stk-good"></div></div>
-    </div>
+    <div class="stk-sec stk-low"><div class="stk-hd"><span>🟡 Low · 1 to 6 — make these next</span><span class="n" id="stk-n-low">0</span></div><div class="stk-grid" id="stk-low"></div></div>
+    <div class="stk-sec stk-out"><div class="stk-hd"><span>🔴 Out of stock</span><span><a class="stk-tog" id="stk-out-tog">show</a> <span class="n" id="stk-n-out">0</span></span></div><div class="stk-grid" id="stk-out" style="display:none"></div></div>
+    <div class="stk-sec stk-good"><div class="stk-hd"><span>🟢 Good · 7+</span><span><a class="stk-tog" id="stk-good-tog">hide</a> <span class="n" id="stk-n-good">0</span></span></div><div class="stk-grid" id="stk-good"></div></div>
+    <div class="stk-sec stk-ret"><div class="stk-hd"><span>Retired scents (not shown above)</span><span><a class="stk-tog" id="stk-ret-tog">show</a> <span class="n" id="stk-n-ret">0</span></span></div><div class="stk-grid" id="stk-ret" style="display:none"></div></div>
   </div>
 
   <!-- DASHBOARD -->
@@ -3155,7 +3158,7 @@ if(navBtn){const prev=navBtn.onclick;navBtn.addEventListener('click',()=>open())
 (function(){
 'use strict';
 const LOW_MAX=6; // 1..6 = low, 7+ = good
-var ST={items:[],at:null,line:'All',busy:false};
+var ST={items:[],retired:{},at:null,line:'Soap',busy:false,show:{out:false,good:true,ret:false}};
 async function call(body){
   const{data:{session}}=await sb.auth.getSession();
   if(!session) throw new Error('Not signed in');
@@ -3166,10 +3169,10 @@ async function call(body){
   if(!r.ok||j.error) throw new Error(j.error||('HTTP '+r.status));
   return j;
 }
-function tile(i,showLine){
+function tile(i,showLine,act){
   const over=i.qty<0;
-  return `<div class="stk-tile${over?' over':''}" title="${esc(i.sku)}"><span>${esc(i.scent)}${showLine?` <span class="ln">${esc(i.line)}</span>`:''}</span>`+
-    (over?`<span class="stk-tag">${i.qty}</span>`:`<b>${i.qty}</b>`)+`</div>`;
+  const btn=act==='retire'?`<button class="stk-act" data-retire="${esc(i.sku)}">retire</button>`:act==='restore'?`<button class="stk-act" data-restore="${esc(i.sku)}">bring back</button>`:'';
+  return `<div class="stk-tile${over?' over':''}" title="${esc(i.sku)}"><div class="nm">${esc(i.scent)}${showLine?`<span class="ln">${esc(i.line)}</span>`:''}${btn?'<div>'+btn+'</div>':''}</div><div class="q">${i.qty}</div></div>`;
 }
 function oversold(){return ST.items.filter(i=>i.qty<0).sort((a,b)=>a.qty-b.qty);}
 function alerts(){
@@ -3180,34 +3183,67 @@ function alerts(){
   if(d) d.innerHTML=ov.length?`<div class="stk-alert" id="dashOvGo"><b>⚠ ${ov.length} item${ov.length===1?' is':'s are'} below zero</b> — sold more than Shopify had. Either the count is off (booth sales of uncounted bars) or a subscription renewed after it sold out. Recount, or if it's a subscription order, offer the customer a swap or refund.<div style="margin-top:6px;font-size:12.5px">${ov.map(i=>esc(i.name)+' <b>'+i.qty+'</b>').join(' · ')}</div></div>`:'';
   const g=document.getElementById('dashOvGo'); if(g) g.onclick=()=>document.querySelector('nav button[data-v="stock"]').click();
 }
+function setVis(k){
+  const map={out:'#stk-out',good:'#stk-good',ret:'#stk-ret'};
+  $(map[k]).style.display=ST.show[k]?'':'none';
+  $('#stk-'+k+'-tog').textContent=ST.show[k]?'hide':'show';
+}
 function render(){
-  const lines=['All',...Array.from(new Set(ST.items.map(i=>i.line))).sort()];
-  $('#stk-pills').innerHTML=lines.map(l=>{const n=l==='All'?ST.items.length:ST.items.filter(i=>i.line===l).length;
+  const order=['Soap','Wax melt','Lotion bar & balm','Car diffuser','Bath soak'];
+  const lines=[...order.filter(l=>ST.items.some(i=>i.line===l)),...Array.from(new Set(ST.items.map(i=>i.line))).filter(l=>!order.includes(l)).sort(),'All'];
+  const live=ST.items.filter(i=>!ST.retired[i.sku]);
+  $('#stk-pills').innerHTML=lines.map(l=>{const n=l==='All'?live.length:live.filter(i=>i.line===l).length;
     return `<button data-l="${esc(l)}" class="${l===ST.line?'on':''}">${esc(l)} · ${n}</button>`;}).join('');
   Array.from(document.querySelectorAll('#stk-pills button')).forEach(b=>b.onclick=()=>{ST.line=b.dataset.l;render();});
-  const show=ST.line==='All';
-  const list=ST.items.filter(i=>show||i.line===ST.line);
-  const by=(a,b)=>a.qty-b.qty||a.scent.localeCompare(b.scent);
-  const out=list.filter(i=>i.qty<=0).sort(by), low=list.filter(i=>i.qty>=1&&i.qty<=LOW_MAX).sort(by), good=list.filter(i=>i.qty>LOW_MAX).sort(by);
-  $('#stk-out').innerHTML=out.map(i=>tile(i,show)).join('')||'<span class="dim">Nothing</span>';
-  $('#stk-low').innerHTML=low.map(i=>tile(i,show)).join('')||'<span class="dim">Nothing</span>';
-  $('#stk-good').innerHTML=good.map(i=>tile(i,show)).join('')||'<span class="dim">Nothing</span>';
-  $('#stk-n-out').textContent=out.length;$('#stk-n-low').textContent=low.length;$('#stk-n-good').textContent=good.length;
-  const ov=list.filter(i=>i.qty<0);
+  const showLine=ST.line==='All';
+  const inLine=i=>showLine||i.line===ST.line;
+  const list=live.filter(inLine);
+  const az=(a,b)=>a.scent.localeCompare(b.scent);
+  const out=list.filter(i=>i.qty<=0).sort((a,b)=>(a.qty<0||b.qty<0)?a.qty-b.qty:az(a,b));
+  const low=list.filter(i=>i.qty>=1&&i.qty<=LOW_MAX).sort(az);
+  const good=list.filter(i=>i.qty>LOW_MAX).sort(az);
+  const ret=ST.items.filter(i=>ST.retired[i.sku]&&inLine(i)).sort(az);
+  const none='<span class="dim">Nothing here</span>';
+  $('#stk-low').innerHTML=low.map(i=>tile(i,showLine)).join('')||none;
+  $('#stk-out').innerHTML=out.map(i=>tile(i,showLine,'retire')).join('')||none;
+  $('#stk-good').innerHTML=good.map(i=>tile(i,showLine)).join('')||none;
+  $('#stk-ret').innerHTML=ret.map(i=>tile(i,showLine,'restore')).join('')||'<span class="dim">No retired scents. Use "retire" on an out-of-stock scent Jen won\'t make again.</span>';
+  $('#stk-n-out').textContent=out.length;$('#stk-n-low').textContent=low.length;$('#stk-n-good').textContent=good.length;$('#stk-n-ret').textContent=ret.length;
+  ['out','good','ret'].forEach(setVis);
+  const ov=ST.items.filter(i=>i.qty<0);
   $('#stk-over').innerHTML=ov.length?`<div class="stk-alert"><b>⚠ Below zero:</b> ${ov.map(i=>esc(i.name)+' <b>'+i.qty+'</b>').join(' · ')}<div class="dim" style="font-size:12px;margin-top:4px">Sold more than Shopify had on hand. Recount these, or if a subscription renewed after one sold out, offer the customer a swap or refund.</div></div>`:'';
   $('#stk-at').textContent=ST.at?'· as of '+new Date(ST.at).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}):'';
+  Array.from(document.querySelectorAll('[data-retire]')).forEach(b=>b.onclick=()=>retire(b.dataset.retire));
+  Array.from(document.querySelectorAll('[data-restore]')).forEach(b=>b.onclick=()=>restore(b.dataset.restore));
+}
+async function loadRetired(){
+  const r=await sb.from('stock_retired').select('sku');
+  if(!r.error){ST.retired={};(r.data||[]).forEach(x=>ST.retired[x.sku]=true);}
+}
+async function retire(sku){
+  const it=ST.items.find(i=>i.sku===sku);
+  const{data:{session}}=await sb.auth.getSession();
+  const{error}=await sb.from('stock_retired').insert({sku,name:it?it.name:null,retired_by:session?.user?.email||null});
+  if(error){toast('Could not retire: '+error.message);return;}
+  ST.retired[sku]=true; toast('Retired '+(it?it.scent:sku)); render();
+}
+async function restore(sku){
+  const{error}=await sb.from('stock_retired').delete().eq('sku',sku);
+  if(error){toast('Could not restore: '+error.message);return;}
+  delete ST.retired[sku]; toast('Brought back'); render();
 }
 async function load(){
   if(ST.busy) return; ST.busy=true;
   const s=document.getElementById('stk-status'); if(s){s.textContent='Loading stock from Shopify…';s.style.color='';}
-  try{ const r=await call({action:'stock'}); ST.items=r.items||[]; ST.at=r.at; if(s) s.textContent=''; render(); alerts(); }
+  try{ const r=await call({action:'stock'}); await loadRetired(); ST.items=r.items||[]; ST.at=r.at; if(s) s.textContent=''; render(); alerts(); }
   catch(e){ if(s){s.textContent='Could not load stock: '+e.message;s.style.color='var(--bad)';} }
   finally{ ST.busy=false; }
 }
+['out','good','ret'].forEach(k=>{document.getElementById('stk-'+k+'-tog').onclick=()=>{ST.show[k]=!ST.show[k];setVis(k);};});
 document.getElementById('stk-refresh').onclick=load;
 const nb=document.querySelector('nav button[data-v="stock"]');
 if(nb) nb.addEventListener('click',()=>load());
-// check for oversold items shortly after sign-in, then every 15 minutes
+// check for below-zero items shortly after sign-in, then every 15 minutes
 setTimeout(load,2500); setInterval(load,15*60*1000);
 })();
 
