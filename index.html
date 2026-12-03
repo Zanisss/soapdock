@@ -165,6 +165,7 @@
   .stk-low{background:rgba(224,164,88,.08);border-color:var(--warn)} .stk-low .stk-hd{color:var(--warn)}
   .stk-out{background:rgba(224,108,117,.08);border-color:var(--bad)} .stk-out .stk-hd{color:var(--bad)}
   .stk-good{background:rgba(86,197,150,.08);border-color:var(--good)} .stk-good .stk-hd{color:var(--good)}
+  .stk-cure{background:rgba(90,169,230,.08);border-color:var(--blue)} .stk-cure .stk-hd{color:var(--blue)} .stk-cure .q{color:var(--blue)}
   .stk-ret{background:transparent;border-color:var(--line)} .stk-ret .stk-hd{color:var(--dim)}
   .stk-tog{color:var(--dim);font-size:11px;cursor:pointer;text-decoration:underline;text-transform:none;font-weight:400}
   .stk-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px;margin-top:12px}
@@ -261,6 +262,7 @@
       <div class="dim mono" id="stk-status" style="font-size:12px;margin-top:8px"></div>
     </div>
     <div id="stk-over"></div>
+    <div class="stk-sec stk-cure"><div class="stk-hd"><span>🧼 Curing · goes to Shopify when ready</span><span><a class="stk-tog" id="stk-cure-tog">show</a> <span class="n" id="stk-n-cure">0</span></span></div><div class="stk-grid" id="stk-cure" style="display:none"></div></div>
     <div class="stk-sec stk-low"><div class="stk-hd"><span>🟡 Make these next · 1 to 6 left</span><span><a class="stk-tog" id="stk-low-tog">show</a> <span class="n" id="stk-n-low">0</span></span></div><div class="stk-grid" id="stk-low" style="display:none"></div></div>
     <div class="stk-sec stk-out"><div class="stk-hd"><span>🔴 Out of stock</span><span><a class="stk-tog" id="stk-out-tog">show</a> <span class="n" id="stk-n-out">0</span></span></div><div class="stk-grid" id="stk-out" style="display:none"></div></div>
     <div class="stk-sec stk-good"><div class="stk-hd"><span>🟢 Good · 7+</span><span><a class="stk-tog" id="stk-good-tog">hide</a> <span class="n" id="stk-n-good">0</span></span></div><div class="stk-grid" id="stk-good" style="display:none"></div></div>
@@ -291,6 +293,7 @@
       <div class="grid4">
         <div class="field"><label>Base recipe</label><select id="mkRecipe"></select></div>
         <div class="field"><label>Batch name</label><input id="mkName" placeholder="e.g. Chocolate Lavender #3"></div>
+        <div class="field"><label>Shopify product <span class="dim" style="text-transform:none">(adds bars when cured)</span></label><select id="mkShop"><option value="">Loading products…</option></select></div>
         <div class="field"><label>Mold</label><select id="mkMold"></select></div>
         <div class="field"><label>Date made</label><input id="mkDate" type="date"></div>
       </div>
@@ -1087,15 +1090,18 @@ $('#mkSave').onclick=async()=>{
     ph_tests:($('#mkPh').value?[{date:$('#mkPhDate').value||$('#mkDate').value,ph:$('#mkPh').value}]:[]),
     superfat:f.sf, notes_craft:$('#mkNotes').value, logged_by:$('#whoEmail').textContent
   };
+  const shopSel=(window.SD_stockItems?window.SD_stockItems():[]).find(i=>i.sku===$('#mkShop').value);
+  if(shopSel){Object.assign(rec,{shopify_product_id:shopSel.product_id,shopify_inventory_item_id:shopSel.inventory_item_id,shopify_sku:shopSel.sku,shopify_title:shopSel.name,release_bars:bars,release_status:'pending'});
+    if(!rec.earliest_ready) rec.earliest_ready=addDays(rec.made_on,CURE_DAYS);}
   const {error}=await sb.from('batches').insert(rec);
   if(error){toast('Error: '+error.message);return;}
   // reset
   mkOverrideLines=[];mkMicaSel=[];['mkName','mkTopping','mkAppearance','mkScentTop','mkScentMid','mkScentBase','mkPh','mkNotes','mkFragOz','mkEOOz'].forEach(id=>$('#'+id).value='');
-  $('#mkFrag').value='';$('#mkEO').value='';$('#mkBars').value='';toast('Batch logged!');loadAll();
+  $('#mkFrag').value='';$('#mkEO').value='';$('#mkBars').value='';$('#mkShop').value='';$('#mkShop').dataset.auto='';toast(shopSel?'Batch logged · '+bars+' bars go to Shopify on '+fmtMD(rec.earliest_ready):'Batch logged!');loadAll();if(window.SD_curingLoad)window.SD_curingLoad();
 };
 
 // ---- BATCH HISTORY ----
-const CURE_DAYS=42, PH_CHECK_1=21, PH_CHECK_2=28;
+const CURE_DAYS=28, PH_CHECK_1=21, PH_CHECK_2=28;
 function addDays(d,n){if(!d)return'';const t=new Date(d+'T00:00:00');t.setDate(t.getDate()+n);return t.toISOString().slice(0,10);}
 function fmtMD(d){if(!d)return'—';const t=new Date(d+'T00:00:00');return (t.getMonth()+1)+'/'+t.getDate();}
 function todayStr(){return new Date().toISOString().slice(0,10);}
@@ -1119,7 +1125,7 @@ function cureStatusHTML(b){const rd=readyDate(b);if(!rd)return'—';
   const due=!((b.ph_tests||[]).length||b.ph_result)&&todayStr()>=addDays(b.made_on,PH_CHECK_1);
   return `<span style="color:var(--warn)">⏳ ${days}d</span>${due?' <span style="color:var(--bad)">· pH due</span>':''}`;}
 function updateMkCureHints(){const d=$('#mkDate').value,el=$('#mkCureHints');if(!el)return;
-  el.innerHTML=d?`pH check 1: <b style="color:var(--txt)">${fmtMD(addDays(d,PH_CHECK_1))}</b> (wk 3) · pH check 2: <b style="color:var(--txt)">${fmtMD(addDays(d,PH_CHECK_2))}</b> (wk 4) · full cure: <b style="color:var(--accent)">${fmtMD(addDays(d,CURE_DAYS))}</b> (6 wk)`:'';}
+  el.innerHTML=d?`pH check 1: <b style="color:var(--txt)">${fmtMD(addDays(d,PH_CHECK_1))}</b> (wk 3) · pH check 2: <b style="color:var(--txt)">${fmtMD(addDays(d,PH_CHECK_2))}</b> (wk 4) · full cure: <b style="color:var(--accent)">${fmtMD(addDays(d,CURE_DAYS))}</b> (4 wk)`:'';}
 $('#mkDate').addEventListener('change',()=>{const d=$('#mkDate').value;if(d)$('#mkReady').value=addDays(d,CURE_DAYS);updateMkCureHints();});
 $('#batSort').addEventListener('change',renderBatches);
 function renderBatches(){
@@ -3158,7 +3164,7 @@ if(navBtn){const prev=navBtn.onclick;navBtn.addEventListener('click',()=>open())
 (function(){
 'use strict';
 const LOW_MAX=6; // 1..6 = low, 7+ = good
-var ST={items:[],at:null,line:'Soap',busy:false,show:{low:false,out:false,good:false,ret:false}};
+var ST={items:[],at:null,line:'Soap',busy:false,show:{cure:false,low:false,out:false,good:false,ret:false},cure:[]};
 async function call(body){
   const{data:{session}}=await sb.auth.getSession();
   if(!session) throw new Error('Not signed in');
@@ -3173,7 +3179,7 @@ function runway(i){if(!i.sold90) return 'no sales in 90 days';const d=i.qty/(i.s
 function tile(i,showLine,act,pace){
   const over=i.qty<0;
   const btn=act==='retire'?`<button class="stk-act" data-retire="${esc(i.sku)}">retire</button>`:act==='restore'?`<button class="stk-act" data-restore="${esc(i.sku)}">make active</button>`:'';
-  return `<div class="stk-tile${over?' over':''}" title="${esc(i.sku)}"><div class="nm">${esc(i.scent)}${showLine?`<span class="ln">${esc(i.line)}</span>`:''}${pace?`<span class="ln" style="color:${i.sold90&&i.qty/(i.sold90/90)<30?'var(--bad)':'var(--dim)'}">${runway(i)}</span>`:''}${btn?'<div>'+btn+'</div>':''}</div><div class="q">${i.qty}</div></div>`;
+  return `<div class="stk-tile${over?' over':''}" title="${esc(i.sku)}"><div class="nm">${esc(i.scent)}${i.status==='DRAFT'?' <span class="ln" style="display:inline;color:var(--violet)">draft</span>':''}${showLine?`<span class="ln">${esc(i.line)}</span>`:''}${pace?`<span class="ln" style="color:${i.sold90&&i.qty/(i.sold90/90)<30?'var(--bad)':'var(--dim)'}">${runway(i)}</span>`:''}${btn?'<div>'+btn+'</div>':''}</div><div class="q">${i.qty}</div></div>`;
 }
 function oversold(){return ST.items.filter(i=>i.qty<0).sort((a,b)=>a.qty-b.qty);}
 function alerts(){
@@ -3185,7 +3191,7 @@ function alerts(){
   const g=document.getElementById('dashOvGo'); if(g) g.onclick=()=>document.querySelector('nav button[data-v="stock"]').click();
 }
 function setVis(k){
-  const map={low:'#stk-low',out:'#stk-out',good:'#stk-good',ret:'#stk-ret'};
+  const map={cure:'#stk-cure',low:'#stk-low',out:'#stk-out',good:'#stk-good',ret:'#stk-ret'};
   $(map[k]).style.display=ST.show[k]?'':'none';
   $('#stk-'+k+'-tog').textContent=ST.show[k]?'hide':'show';
 }
@@ -3212,7 +3218,7 @@ function render(){
   $('#stk-good').innerHTML=good.map(i=>tile(i,showLine)).join('')||none;
   $('#stk-ret').innerHTML=ret.map(i=>tile(i,showLine,'restore')).join('')||'<span class="dim">No retired scents. "Retire" archives a product in Shopify (off the website); "make active" puts it back.</span>';
   $('#stk-n-out').textContent=out.length;$('#stk-n-low').textContent=low.length;$('#stk-n-good').textContent=good.length;$('#stk-n-ret').textContent=ret.length;
-  ['low','out','good','ret'].forEach(setVis);
+  ['cure','low','out','good','ret'].forEach(setVis);
   const ov=ST.items.filter(i=>i.qty<0);
   $('#stk-over').innerHTML=ov.length?`<div class="stk-alert"><b>⚠ Below zero:</b> ${ov.map(i=>esc(i.name)+' <b>'+i.qty+'</b>').join(' · ')}<div class="dim" style="font-size:12px;margin-top:4px">Sold more than Shopify had on hand. Recount these, or if a subscription renewed after one sold out, offer the customer a swap or refund.</div></div>`:'';
   $('#stk-at').textContent=ST.at?'· as of '+new Date(ST.at).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}):'';
@@ -3233,14 +3239,61 @@ async function setStatus(sku,status){
 }
 function retire(sku){return setStatus(sku,'ARCHIVED');}
 function restore(sku){return setStatus(sku,'ACTIVE');}
+function renderCuring(){
+  const c=ST.cure;
+  $('#stk-n-cure').textContent=c.length;
+  $('#stk-cure').innerHTML=c.length?c.map(b=>{const ready=b.earliest_ready;const late=ready&&ready<=new Date().toISOString().slice(0,10);
+    return `<div class="stk-tile"><div class="nm">${esc(b.shopify_title||b.batch_name||b.recipe_name)}<span class="ln">ready ${ready?fmtMD(ready):'—'} · made ${fmtMD(b.made_on)}${b.release_status==='releasing'?' · releasing…':''}</span>${b.release_note&&b.release_note.indexOf('failed')>=0?`<span class="ln" style="color:var(--bad)">${esc(b.release_note)}</span>`:''}<div><button class="stk-act" data-cure-edit="${b.id}">edit count</button> · <button class="stk-act" data-cure-now="${b.id}">release now</button> · <button class="stk-act" data-cure-skip="${b.id}">skip</button></div></div><div class="q">+${Math.round(b.release_bars??b.bars_made)}</div></div>`;}).join('')
+    :'<span class="dim">Nothing curing. Log a batch on Make a Batch and pick its Shopify product — the bars are added to Shopify automatically after 4 weeks.</span>';
+  Array.from(document.querySelectorAll('[data-cure-now]')).forEach(x=>x.onclick=()=>cureAct(x.dataset.cureNow,'release'));
+  Array.from(document.querySelectorAll('[data-cure-skip]')).forEach(x=>x.onclick=()=>cureAct(x.dataset.cureSkip,'skip'));
+  Array.from(document.querySelectorAll('[data-cure-edit]')).forEach(x=>x.onclick=()=>cureEdit(x.dataset.cureEdit));
+}
+async function loadCuring(){
+  const r=await sb.from('batches').select('id,batch_name,recipe_name,made_on,earliest_ready,bars_made,release_bars,release_status,release_note,shopify_title,shopify_sku').in('release_status',['pending','releasing']).order('earliest_ready',{ascending:true});
+  if(!r.error){ST.cure=r.data||[];renderCuring();}
+}
+async function cureAct(id,op){
+  const b=ST.cure.find(x=>x.id===id); if(!b) return;
+  const n=Math.round(b.release_bars??b.bars_made), nm=b.shopify_title||b.batch_name;
+  if(!confirm(op==='skip'?`Skip ${nm}? The bars will NOT be added to Shopify.`:`Release ${nm} now (early)?\n\nAdds ${n} bars to Shopify today.`)) return;
+  const{data:{session}}=await sb.auth.getSession();
+  const r=await fetch(SUPABASE_URL+'/functions/v1/cure-release',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+session.access_token,'apikey':SUPABASE_ANON},body:JSON.stringify({batch_id:id,op})});
+  const j=await r.json().catch(()=>({error:'Bad response'}));
+  if(j.error){toast('Failed: '+j.error);} else toast(op==='skip'?'Skipped':'Added +'+j.added+' to Shopify ('+j.before+' → '+j.after+')');
+  await loadCuring(); if(op!=='skip') load();
+}
+async function cureEdit(id){
+  const b=ST.cure.find(x=>x.id===id); if(!b) return;
+  const v=prompt('How many bars should go to Shopify when this batch is ready?',Math.round(b.release_bars??b.bars_made));
+  if(v===null) return; const n=parseInt(v,10); if(!(n>=0)){toast('Enter a number');return;}
+  const{error}=await sb.from('batches').update({release_bars:n}).eq('id',id).eq('release_status','pending');
+  if(error){toast(error.message);return;} toast('Will add '+n+' bars'); loadCuring();
+}
+// ---- Make a Batch: Shopify product picker ----
+function norm(s){return (s||'').toLowerCase().replace(/&/g,' and ').replace(/[^a-z0-9 ]/g,' ').replace(/\b(and|the|bar|soap|batch|no)\b/g,' ').replace(/#?\d+/g,' ').split(/\s+/).filter(Boolean);}
+function guess(name){const w=norm(name); if(!w.length) return '';
+  let best='',bs=0; ST.items.filter(i=>i.line==='Soap').forEach(i=>{const t=norm(i.scent);const hit=t.filter(x=>w.some(y=>y===x||(y.length>3&&x.startsWith(y.slice(0,4))))).length;const sc=hit/Math.max(t.length,w.length);if(hit&&sc>bs){bs=sc;best=i.sku;}});
+  return bs>=0.5?best:'';}
+function fillPicker(){
+  const sel=document.getElementById('mkShop'); if(!sel) return; const cur=sel.value;
+  const soaps=ST.items.filter(i=>i.line==='Soap').sort((a,b)=>a.scent.localeCompare(b.scent));
+  sel.innerHTML='<option value="">— not linked (no auto-add) —</option>'+soaps.map(i=>`<option value="${esc(i.sku)}">${esc(i.name)}${i.status==='DRAFT'?' (draft)':i.status==='ARCHIVED'?' (retired)':''} · ${i.qty} now</option>`).join('');
+  sel.value=cur;
+}
+const nm=document.getElementById('mkName');
+if(nm) nm.addEventListener('input',()=>{const sel=document.getElementById('mkShop');if(sel.value&&sel.dataset.auto!=='1')return;const g=guess(nm.value);sel.value=g;sel.dataset.auto=g?'1':'';});
+document.getElementById('mkShop').addEventListener('change',e=>{e.target.dataset.auto='';});
+window.SD_stockItems=()=>ST.items;
+window.SD_curingLoad=loadCuring;
 async function load(){
   if(ST.busy) return; ST.busy=true;
   const s=document.getElementById('stk-status'); if(s){s.textContent='Loading stock from Shopify…';s.style.color='';}
-  try{ const r=await call({action:'stock'}); ST.items=r.items||[]; ST.at=r.at; if(s) s.textContent=''; render(); alerts(); }
+  try{ const r=await call({action:'stock'}); ST.items=r.items||[]; ST.at=r.at; if(s) s.textContent=''; render(); alerts(); fillPicker(); loadCuring(); }
   catch(e){ if(s){s.textContent='Could not load stock: '+e.message;s.style.color='var(--bad)';} }
   finally{ ST.busy=false; }
 }
-['low','out','good','ret'].forEach(k=>{document.getElementById('stk-'+k+'-tog').onclick=()=>{ST.show[k]=!ST.show[k];setVis(k);};});
+['cure','low','out','good','ret'].forEach(k=>{document.getElementById('stk-'+k+'-tog').onclick=()=>{ST.show[k]=!ST.show[k];setVis(k);};});
 document.getElementById('stk-refresh').onclick=load;
 const nb=document.querySelector('nav button[data-v="stock"]');
 if(nb) nb.addEventListener('click',()=>load());
