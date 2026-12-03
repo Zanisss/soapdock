@@ -272,6 +272,7 @@
   <!-- DASHBOARD -->
   <div class="view on" id="v-dash">
     <div id="dashOversold"></div>
+    <div id="dashBuilds"></div>
     <div class="row" style="margin-bottom:18px">
       <div class="card stat"><div class="v" id="s-batches">0</div><div class="l">Batches</div></div>
       <div class="card stat"><div class="v" id="s-recipes">0</div><div class="l">Recipes</div></div>
@@ -1093,8 +1094,11 @@ $('#mkSave').onclick=async()=>{
   const shopSel=(window.SD_stockItems?window.SD_stockItems():[]).find(i=>i.sku===$('#mkShop').value);
   if(shopSel){Object.assign(rec,{shopify_product_id:shopSel.product_id,shopify_inventory_item_id:shopSel.inventory_item_id,shopify_sku:shopSel.sku,shopify_title:shopSel.name,release_bars:bars,release_status:'pending'});
     if(!rec.earliest_ready) rec.earliest_ready=addDays(rec.made_on,CURE_DAYS);}
-  const {error}=await sb.from('batches').insert(rec);
+  const buildNew=$('#mkShop').value==='__new__';
+  if(buildNew&&!rec.batch_name){toast('Give the batch a name — it becomes the new product\'s title');return;}
+  const {data:saved,error}=await sb.from('batches').insert(rec).select('id').single();
   if(error){toast('Error: '+error.message);return;}
+  if(buildNew&&window.SD_buildProduct) window.SD_buildProduct(saved.id,rec.batch_name);
   // reset
   mkOverrideLines=[];mkMicaSel=[];['mkName','mkTopping','mkAppearance','mkScentTop','mkScentMid','mkScentBase','mkPh','mkNotes','mkFragOz','mkEOOz'].forEach(id=>$('#'+id).value='');
   $('#mkFrag').value='';$('#mkEO').value='';$('#mkBars').value='';$('#mkShop').value='';$('#mkShop').dataset.auto='';toast(shopSel?'Batch logged · '+bars+' bars go to Shopify on '+fmtMD(rec.earliest_ready):'Batch logged!');loadAll();if(window.SD_curingLoad)window.SD_curingLoad();
@@ -3278,12 +3282,35 @@ function guess(name){const w=norm(name); if(!w.length) return '';
 function fillPicker(){
   const sel=document.getElementById('mkShop'); if(!sel) return; const cur=sel.value;
   const soaps=ST.items.filter(i=>i.line==='Soap').sort((a,b)=>a.scent.localeCompare(b.scent));
-  sel.innerHTML='<option value="">— not linked (no auto-add) —</option>'+soaps.map(i=>`<option value="${esc(i.sku)}">${esc(i.name)}${i.status==='DRAFT'?' (draft)':i.status==='ARCHIVED'?' (retired)':''} · ${i.qty} now</option>`).join('');
+  sel.innerHTML='<option value="">— not linked (no auto-add) —</option><option value="__new__">➕ New scent — build a Shopify product (draft)</option>'+soaps.map(i=>`<option value="${esc(i.sku)}">${esc(i.name)}${i.status==='DRAFT'?' (draft)':i.status==='ARCHIVED'?' (retired)':''} · ${i.qty} now</option>`).join('');
   sel.value=cur;
 }
 const nm=document.getElementById('mkName');
 if(nm) nm.addEventListener('input',()=>{const sel=document.getElementById('mkShop');if(sel.value&&sel.dataset.auto!=='1')return;const g=guess(nm.value);sel.value=g;sel.dataset.auto=g?'1':'';});
 document.getElementById('mkShop').addEventListener('change',e=>{e.target.dataset.auto='';});
+// ---- auto-built products waiting for photos ----
+async function loadBuilds(){
+  const r=await sb.from('product_builds').select('*').in('status',['building','needs_photos','failed']).order('created_at',{ascending:false});
+  const el=document.getElementById('dashBuilds'); if(!el||r.error) return;
+  const rows=r.data||[];
+  el.innerHTML=rows.length?`<div class="card" style="margin-bottom:18px;border-color:var(--violet)"><h2 style="color:var(--violet)">📸 New products need photos</h2>`+rows.map(b=>{
+    const url=b.shopify_product_id?'https://admin.shopify.com/store/kz7ee0-pr/products/'+b.shopify_product_id.split('/').pop():'';
+    const st=b.status==='building'?'<span class="dim">building…</span>':b.status==='failed'?`<span style="color:var(--bad)">build failed: ${esc(b.error||'')}</span>`:`<span class="dim">draft ${esc(b.sku||'')} · add photos, check it over, then set Active</span>${b.error?` <span style="color:var(--warn)">${esc(b.error)}</span>`:''}`;
+    return `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--line)"><div><b>${esc(b.title)}</b><br>${st}</div><div style="display:flex;gap:8px">${url?`<a class="btn ghost sm" href="${url}" target="_blank" rel="noopener">Open in Shopify</a>`:''}${b.status!=='building'?`<button class="btn sm" data-build-done="${b.id}">${b.status==='failed'?'Dismiss':'Photos added ✓'}</button>`:''}</div></div>`;}).join('')+`</div>`:'';
+  Array.from(document.querySelectorAll('[data-build-done]')).forEach(x=>x.onclick=async()=>{await sb.from('product_builds').update({status:'done',done_at:new Date().toISOString()}).eq('id',x.dataset.buildDone);loadBuilds();});
+}
+window.SD_buildProduct=async function(batchId,name){
+  toast('Building "'+name+'" in Shopify… about a minute');
+  const{data:{session}}=await sb.auth.getSession();
+  setTimeout(loadBuilds,1500);
+  try{
+    const r=await fetch(SUPABASE_URL+'/functions/v1/product-build',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+session.access_token,'apikey':SUPABASE_ANON},body:JSON.stringify({batch_id:batchId})});
+    const j=await r.json().catch(()=>({error:'Bad response ('+r.status+')'}));
+    if(j.error) toast('Product build failed: '+j.error); else toast('Draft built: '+j.title+' ('+j.sku+') — add photos');
+  }catch(e){toast('Product build failed: '+e.message);}
+  loadBuilds(); loadCuring(); load();
+};
+setTimeout(loadBuilds,2500);
 window.SD_stockItems=()=>ST.items;
 window.SD_curingLoad=loadCuring;
 async function load(){
