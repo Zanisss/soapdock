@@ -159,6 +159,24 @@
 .ing-head:hover td{background:var(--panel2)}
 .ing-head .ichev{display:inline-block;font-size:9px;color:var(--dim);margin-right:8px;transition:transform .15s}
 .ing-tbody:not(.collapsed) .ichev{transform:rotate(90deg)}
+  .stk-cols{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+  @media(max-width:900px){.stk-cols{grid-template-columns:1fr}}
+  .stk-col{border-radius:10px;padding:14px;border:1px solid}
+  .stk-col h3{margin:0 0 10px!important;font-size:13px!important;display:flex;justify-content:space-between}
+  .stk-out{background:rgba(224,108,117,.10);border-color:var(--bad)} .stk-out h3{color:var(--bad)!important}
+  .stk-low{background:rgba(224,164,88,.10);border-color:var(--warn)} .stk-low h3{color:var(--warn)!important}
+  .stk-good{background:rgba(86,197,150,.10);border-color:var(--good)} .stk-good h3{color:var(--good)!important}
+  .stk-grid{display:flex;flex-wrap:wrap;gap:6px}
+  .stk-tile{background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:6px 9px;font-size:12.5px;display:flex;gap:8px;align-items:center}
+  .stk-tile b{font-family:var(--mono)}
+  .stk-tile .ln{color:var(--dim);font-size:10.5px;font-family:var(--mono)}
+  .stk-tile.over{border-color:var(--bad);background:rgba(224,108,117,.25)}
+  .stk-tag{background:var(--bad);color:#fff;border-radius:9px;padding:0 7px;font-size:10.5px;font-family:var(--mono);font-weight:700}
+  .stk-pills button{background:transparent;border:1px solid var(--line);color:var(--dim);padding:5px 11px;border-radius:14px;font-family:var(--mono);font-size:12px}
+  .stk-pills button.on{color:var(--accent);border-color:var(--accent)}
+  .stk-alert{background:rgba(224,108,117,.15);border:1px solid var(--bad);color:var(--txt);border-radius:10px;padding:12px 16px;margin-bottom:18px;cursor:pointer}
+  .stk-alert b{color:var(--bad)}
+  nav button .nbadge{background:var(--bad);color:#fff;border-radius:9px;padding:0 6px;font-size:10px;margin-left:5px}
 </style>
 </head>
 <body>
@@ -187,6 +205,7 @@
     <button data-v="builder">Recipe Builder</button>
     <button data-v="molds">Molds</button>
     <button data-v="ingredients">On Hand</button>
+    <button data-v="stock" id="navStock">Stock</button>
     <button data-v="club">Bow Box</button>
     <div class="navdrop" id="navPricing">
       <button type="button" class="navdrop-toggle">Pricing <span style="font-size:10px">▾</span></button>
@@ -227,8 +246,27 @@
     </div>
   </div>
 
+  <!-- STOCK BOARD -->
+  <div class="view" id="v-stock">
+    <div class="card" style="margin-bottom:14px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+        <h2 style="margin:0">Shelf stock <span class="dim mono" style="font-weight:400;text-transform:none;letter-spacing:0;font-size:12px" id="stk-at"></span></h2>
+        <button class="btn ghost sm" id="stk-refresh">↻ Refresh from Shopify</button>
+      </div>
+      <div class="stk-pills" id="stk-pills" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:12px"></div>
+      <div class="dim mono" id="stk-status" style="font-size:12px;margin-top:8px"></div>
+    </div>
+    <div id="stk-over"></div>
+    <div class="stk-cols">
+      <div class="stk-col stk-out"><h3><span>Out of stock</span><span id="stk-n-out">0</span></h3><div class="stk-grid" id="stk-out"></div></div>
+      <div class="stk-col stk-low"><h3><span>Low · 1 to 6</span><span id="stk-n-low">0</span></h3><div class="stk-grid" id="stk-low"></div></div>
+      <div class="stk-col stk-good"><h3><span>Good · 7+</span><span id="stk-n-good">0</span></h3><div class="stk-grid" id="stk-good"></div></div>
+    </div>
+  </div>
+
   <!-- DASHBOARD -->
   <div class="view on" id="v-dash">
+    <div id="dashOversold"></div>
     <div class="row" style="margin-bottom:18px">
       <div class="card stat"><div class="v" id="s-batches">0</div><div class="l">Batches</div></div>
       <div class="card stat"><div class="v" id="s-recipes">0</div><div class="l">Recipes</div></div>
@@ -3111,6 +3149,66 @@ async function open(){
 }
 const navBtn=document.querySelector('nav button[data-v="club"]');
 if(navBtn){const prev=navBtn.onclick;navBtn.addEventListener('click',()=>open());}
+})();
+
+/* =================== STOCK BOARD =================== */
+(function(){
+'use strict';
+const LOW_MAX=6; // 1..6 = low, 7+ = good
+var ST={items:[],at:null,line:'All',busy:false};
+async function call(body){
+  const{data:{session}}=await sb.auth.getSession();
+  if(!session) throw new Error('Not signed in');
+  const r=await fetch(SUPABASE_URL+'/functions/v1/club',{method:'POST',
+    headers:{'Content-Type':'application/json','Authorization':'Bearer '+session.access_token,'apikey':SUPABASE_ANON},
+    body:JSON.stringify(body)});
+  const j=await r.json().catch(()=>({error:'Bad response ('+r.status+')'}));
+  if(!r.ok||j.error) throw new Error(j.error||('HTTP '+r.status));
+  return j;
+}
+function tile(i,showLine){
+  const over=i.qty<0;
+  return `<div class="stk-tile${over?' over':''}" title="${esc(i.sku)}"><span>${esc(i.scent)}${showLine?` <span class="ln">${esc(i.line)}</span>`:''}</span>`+
+    (over?`<span class="stk-tag">${i.qty}</span>`:`<b>${i.qty}</b>`)+`</div>`;
+}
+function oversold(){return ST.items.filter(i=>i.qty<0).sort((a,b)=>a.qty-b.qty);}
+function alerts(){
+  const ov=oversold();
+  const nb=document.getElementById('navStock');
+  if(nb) nb.innerHTML='Stock'+(ov.length?`<span class="nbadge">${ov.length}</span>`:'');
+  const d=document.getElementById('dashOversold');
+  if(d) d.innerHTML=ov.length?`<div class="stk-alert" id="dashOvGo"><b>⚠ ${ov.length} item${ov.length===1?' is':'s are'} below zero</b> — sold more than Shopify had. Either the count is off (booth sales of uncounted bars) or a subscription renewed after it sold out. Recount, or if it's a subscription order, offer the customer a swap or refund.<div style="margin-top:6px;font-size:12.5px">${ov.map(i=>esc(i.name)+' <b>'+i.qty+'</b>').join(' · ')}</div></div>`:'';
+  const g=document.getElementById('dashOvGo'); if(g) g.onclick=()=>document.querySelector('nav button[data-v="stock"]').click();
+}
+function render(){
+  const lines=['All',...Array.from(new Set(ST.items.map(i=>i.line))).sort()];
+  $('#stk-pills').innerHTML=lines.map(l=>{const n=l==='All'?ST.items.length:ST.items.filter(i=>i.line===l).length;
+    return `<button data-l="${esc(l)}" class="${l===ST.line?'on':''}">${esc(l)} · ${n}</button>`;}).join('');
+  Array.from(document.querySelectorAll('#stk-pills button')).forEach(b=>b.onclick=()=>{ST.line=b.dataset.l;render();});
+  const show=ST.line==='All';
+  const list=ST.items.filter(i=>show||i.line===ST.line);
+  const by=(a,b)=>a.qty-b.qty||a.scent.localeCompare(b.scent);
+  const out=list.filter(i=>i.qty<=0).sort(by), low=list.filter(i=>i.qty>=1&&i.qty<=LOW_MAX).sort(by), good=list.filter(i=>i.qty>LOW_MAX).sort(by);
+  $('#stk-out').innerHTML=out.map(i=>tile(i,show)).join('')||'<span class="dim">Nothing</span>';
+  $('#stk-low').innerHTML=low.map(i=>tile(i,show)).join('')||'<span class="dim">Nothing</span>';
+  $('#stk-good').innerHTML=good.map(i=>tile(i,show)).join('')||'<span class="dim">Nothing</span>';
+  $('#stk-n-out').textContent=out.length;$('#stk-n-low').textContent=low.length;$('#stk-n-good').textContent=good.length;
+  const ov=list.filter(i=>i.qty<0);
+  $('#stk-over').innerHTML=ov.length?`<div class="stk-alert"><b>⚠ Below zero:</b> ${ov.map(i=>esc(i.name)+' <b>'+i.qty+'</b>').join(' · ')}<div class="dim" style="font-size:12px;margin-top:4px">Sold more than Shopify had on hand. Recount these, or if a subscription renewed after one sold out, offer the customer a swap or refund.</div></div>`:'';
+  $('#stk-at').textContent=ST.at?'· as of '+new Date(ST.at).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}):'';
+}
+async function load(){
+  if(ST.busy) return; ST.busy=true;
+  const s=document.getElementById('stk-status'); if(s){s.textContent='Loading stock from Shopify…';s.style.color='';}
+  try{ const r=await call({action:'stock'}); ST.items=r.items||[]; ST.at=r.at; if(s) s.textContent=''; render(); alerts(); }
+  catch(e){ if(s){s.textContent='Could not load stock: '+e.message;s.style.color='var(--bad)';} }
+  finally{ ST.busy=false; }
+}
+document.getElementById('stk-refresh').onclick=load;
+const nb=document.querySelector('nav button[data-v="stock"]');
+if(nb) nb.addEventListener('click',()=>load());
+// check for oversold items shortly after sign-in, then every 15 minutes
+setTimeout(load,2500); setInterval(load,15*60*1000);
 })();
 
 </script>
