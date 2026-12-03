@@ -261,9 +261,9 @@
       <div class="dim mono" id="stk-status" style="font-size:12px;margin-top:8px"></div>
     </div>
     <div id="stk-over"></div>
-    <div class="stk-sec stk-low"><div class="stk-hd"><span>🟡 Low · 1 to 6 — make these next</span><span class="n" id="stk-n-low">0</span></div><div class="stk-grid" id="stk-low"></div></div>
+    <div class="stk-sec stk-low"><div class="stk-hd"><span>🟡 Make these next · 1 to 6 left</span><span><a class="stk-tog" id="stk-low-tog">show</a> <span class="n" id="stk-n-low">0</span></span></div><div class="stk-grid" id="stk-low" style="display:none"></div></div>
     <div class="stk-sec stk-out"><div class="stk-hd"><span>🔴 Out of stock</span><span><a class="stk-tog" id="stk-out-tog">show</a> <span class="n" id="stk-n-out">0</span></span></div><div class="stk-grid" id="stk-out" style="display:none"></div></div>
-    <div class="stk-sec stk-good"><div class="stk-hd"><span>🟢 Good · 7+</span><span><a class="stk-tog" id="stk-good-tog">hide</a> <span class="n" id="stk-n-good">0</span></span></div><div class="stk-grid" id="stk-good"></div></div>
+    <div class="stk-sec stk-good"><div class="stk-hd"><span>🟢 Good · 7+</span><span><a class="stk-tog" id="stk-good-tog">hide</a> <span class="n" id="stk-n-good">0</span></span></div><div class="stk-grid" id="stk-good" style="display:none"></div></div>
     <div class="stk-sec stk-ret"><div class="stk-hd"><span>Retired scents (not shown above)</span><span><a class="stk-tog" id="stk-ret-tog">show</a> <span class="n" id="stk-n-ret">0</span></span></div><div class="stk-grid" id="stk-ret" style="display:none"></div></div>
   </div>
 
@@ -3158,7 +3158,7 @@ if(navBtn){const prev=navBtn.onclick;navBtn.addEventListener('click',()=>open())
 (function(){
 'use strict';
 const LOW_MAX=6; // 1..6 = low, 7+ = good
-var ST={items:[],at:null,line:'Soap',busy:false,show:{out:false,good:true,ret:false}};
+var ST={items:[],at:null,line:'Soap',busy:false,show:{low:false,out:false,good:false,ret:false}};
 async function call(body){
   const{data:{session}}=await sb.auth.getSession();
   if(!session) throw new Error('Not signed in');
@@ -3169,10 +3169,11 @@ async function call(body){
   if(!r.ok||j.error) throw new Error(j.error||('HTTP '+r.status));
   return j;
 }
-function tile(i,showLine,act){
+function runway(i){if(!i.sold90) return 'no sales in 90 days';const d=i.qty/(i.sold90/90);const t=d<14?'~'+Math.max(1,Math.round(d))+' days left':d<60?'~'+Math.round(d/7)+' wks left':'~'+Math.round(d/30)+' mo left';return i.sold90+' sold in 90 days · '+t;}
+function tile(i,showLine,act,pace){
   const over=i.qty<0;
   const btn=act==='retire'?`<button class="stk-act" data-retire="${esc(i.sku)}">retire</button>`:act==='restore'?`<button class="stk-act" data-restore="${esc(i.sku)}">make active</button>`:'';
-  return `<div class="stk-tile${over?' over':''}" title="${esc(i.sku)}"><div class="nm">${esc(i.scent)}${showLine?`<span class="ln">${esc(i.line)}</span>`:''}${btn?'<div>'+btn+'</div>':''}</div><div class="q">${i.qty}</div></div>`;
+  return `<div class="stk-tile${over?' over':''}" title="${esc(i.sku)}"><div class="nm">${esc(i.scent)}${showLine?`<span class="ln">${esc(i.line)}</span>`:''}${pace?`<span class="ln" style="color:${i.sold90&&i.qty/(i.sold90/90)<30?'var(--bad)':'var(--dim)'}">${runway(i)}</span>`:''}${btn?'<div>'+btn+'</div>':''}</div><div class="q">${i.qty}</div></div>`;
 }
 function oversold(){return ST.items.filter(i=>i.qty<0).sort((a,b)=>a.qty-b.qty);}
 function alerts(){
@@ -3184,7 +3185,7 @@ function alerts(){
   const g=document.getElementById('dashOvGo'); if(g) g.onclick=()=>document.querySelector('nav button[data-v="stock"]').click();
 }
 function setVis(k){
-  const map={out:'#stk-out',good:'#stk-good',ret:'#stk-ret'};
+  const map={low:'#stk-low',out:'#stk-out',good:'#stk-good',ret:'#stk-ret'};
   $(map[k]).style.display=ST.show[k]?'':'none';
   $('#stk-'+k+'-tog').textContent=ST.show[k]?'hide':'show';
 }
@@ -3201,16 +3202,17 @@ function render(){
   const list=live.filter(inLine);
   const az=(a,b)=>a.scent.localeCompare(b.scent);
   const out=list.filter(i=>i.qty<=0).sort((a,b)=>(a.qty<0||b.qty<0)?a.qty-b.qty:az(a,b));
-  const low=list.filter(i=>i.qty>=1&&i.qty<=LOW_MAX).sort((a,b)=>a.qty-b.qty||az(a,b));
+  const left=i=>i.sold90>0?i.qty/(i.sold90/90):Infinity;
+  const low=list.filter(i=>i.qty>=1&&i.qty<=LOW_MAX).sort((a,b)=>left(a)-left(b)||a.qty-b.qty||az(a,b));
   const good=list.filter(i=>i.qty>LOW_MAX).sort(az);
   const ret=ST.items.filter(i=>isRet(i)&&inLine(i)).sort(az);
   const none='<span class="dim">Nothing here</span>';
-  $('#stk-low').innerHTML=low.map(i=>tile(i,showLine)).join('')||none;
+  $('#stk-low').innerHTML=low.map(i=>tile(i,showLine,null,true)).join('')||none;
   $('#stk-out').innerHTML=out.map(i=>tile(i,showLine,'retire')).join('')||none;
   $('#stk-good').innerHTML=good.map(i=>tile(i,showLine)).join('')||none;
   $('#stk-ret').innerHTML=ret.map(i=>tile(i,showLine,'restore')).join('')||'<span class="dim">No retired scents. "Retire" archives a product in Shopify (off the website); "make active" puts it back.</span>';
   $('#stk-n-out').textContent=out.length;$('#stk-n-low').textContent=low.length;$('#stk-n-good').textContent=good.length;$('#stk-n-ret').textContent=ret.length;
-  ['out','good','ret'].forEach(setVis);
+  ['low','out','good','ret'].forEach(setVis);
   const ov=ST.items.filter(i=>i.qty<0);
   $('#stk-over').innerHTML=ov.length?`<div class="stk-alert"><b>⚠ Below zero:</b> ${ov.map(i=>esc(i.name)+' <b>'+i.qty+'</b>').join(' · ')}<div class="dim" style="font-size:12px;margin-top:4px">Sold more than Shopify had on hand. Recount these, or if a subscription renewed after one sold out, offer the customer a swap or refund.</div></div>`:'';
   $('#stk-at').textContent=ST.at?'· as of '+new Date(ST.at).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}):'';
@@ -3238,7 +3240,7 @@ async function load(){
   catch(e){ if(s){s.textContent='Could not load stock: '+e.message;s.style.color='var(--bad)';} }
   finally{ ST.busy=false; }
 }
-['out','good','ret'].forEach(k=>{document.getElementById('stk-'+k+'-tog').onclick=()=>{ST.show[k]=!ST.show[k];setVis(k);};});
+['low','out','good','ret'].forEach(k=>{document.getElementById('stk-'+k+'-tog').onclick=()=>{ST.show[k]=!ST.show[k];setVis(k);};});
 document.getElementById('stk-refresh').onclick=load;
 const nb=document.querySelector('nav button[data-v="stock"]');
 if(nb) nb.addEventListener('click',()=>load());
