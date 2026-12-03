@@ -187,6 +187,7 @@
     <button data-v="builder">Recipe Builder</button>
     <button data-v="molds">Molds</button>
     <button data-v="ingredients">On Hand</button>
+    <button data-v="club">Club</button>
     <div class="navdrop" id="navPricing">
       <button type="button" class="navdrop-toggle">Pricing <span style="font-size:10px">▾</span></button>
       <div class="navmenu">
@@ -197,6 +198,34 @@
       </div>
     </div>
   </nav>
+
+  <!-- MONTHLY CLUB -->
+  <div class="view" id="v-club">
+    <div class="row" style="margin-bottom:18px">
+      <div class="card stat"><div class="v" id="cl-topack">0</div><div class="l">Boxes to pack</div></div>
+      <div class="card stat"><div class="v" id="cl-items">0</div><div class="l">Items needed</div></div>
+      <div class="card stat"><div class="v" id="cl-members">0</div><div class="l">Club members</div></div>
+      <div class="card stat"><div class="v" id="cl-packed">0</div><div class="l">Boxes packed (all time)</div></div>
+    </div>
+    <div class="card" style="margin-bottom:18px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+        <h2 style="margin:0">Monthly Club · boxes to pack</h2>
+        <div style="display:flex;gap:8px;align-items:center">
+          <label class="dim mono" style="font-size:12px"><input type="checkbox" id="cl-deduct" checked> deduct stock in Shopify</label>
+          <button class="btn ghost sm" id="cl-sync">↻ Sync from Shopify</button>
+        </div>
+      </div>
+      <div class="dim mono" id="cl-status" style="font-size:12px;margin:8px 0 4px"></div>
+      <div id="cl-queue"></div>
+      <div class="empty" id="cl-empty" style="display:none">Nothing to pack. Hit Sync after new club orders come in (renewals bill on the 25th).</div>
+    </div>
+    <div class="card">
+      <h2>Packed boxes</h2>
+      <table><thead><tr><th>Packed</th><th>Order</th><th>Member</th><th>Plan</th><th>What went in</th></tr></thead>
+      <tbody id="cl-hist"></tbody></table>
+      <div class="empty" id="cl-hist-empty">No boxes packed yet.</div>
+    </div>
+  </div>
 
   <!-- DASHBOARD -->
   <div class="view on" id="v-dash">
@@ -2934,6 +2963,156 @@ setTimeout(function(){prFetchLatest();prLoadRunList();},1500); // initial fetch 
 })();
 
 init();
+
+/* =================== MONTHLY CLUB TAB =================== */
+(function(){
+'use strict';
+const A=s=>Array.from(document.querySelectorAll(s));
+var CL={ships:[],items:[],catalog:null,loaded:false};
+var LINE_OF_SLOT={'Soap bar':'Soap bar','Wax melt':'Wax melt','Lotion bar':'Lotion bar','Car diffuser':'Car diffuser'};
+
+async function callClub(body){
+  const{data:{session}}=await sb.auth.getSession();
+  const r=await fetch(SUPABASE_URL+'/functions/v1/club',{method:'POST',
+    headers:{'Content-Type':'application/json','Authorization':'Bearer '+session.access_token,'apikey':SUPABASE_ANON},
+    body:JSON.stringify(body)});
+  const j=await r.json().catch(()=>({error:'Bad response ('+r.status+')'}));
+  if(!r.ok||j.error) throw new Error(j.error||('HTTP '+r.status));
+  return j;
+}
+function status(m,bad){const s=$('#cl-status');s.textContent=m||'';s.style.color=bad?'var(--bad)':'';}
+function mon(d){return d?new Date(d).toLocaleDateString(undefined,{month:'short',year:'2-digit'}):'';}
+function day(d){return d?new Date(d).toLocaleDateString(undefined,{month:'short',day:'numeric'}):'';}
+
+async function loadLocal(){
+  const a=await sb.from('club_shipments').select('*').order('order_date',{ascending:true});
+  const b=await sb.from('club_shipment_items').select('*');
+  if(a.error){status('Could not load club data: '+a.error.message,true);return;}
+  CL.ships=a.data||[];CL.items=b.data||[];
+}
+async function loadCatalog(force){
+  if(CL.catalog&&!force) return CL.catalog;
+  CL.catalog=await callClub({action:'catalog'});
+  return CL.catalog;
+}
+// history of SKUs/scents a member already received
+function historyFor(email){
+  const ids=new Set(CL.ships.filter(s=>s.customer_email===email&&s.status==='packed').map(s=>s.id));
+  const shipById=Object.fromEntries(CL.ships.map(s=>[s.id,s]));
+  return CL.items.filter(i=>ids.has(i.shipment_id)).map(i=>({...i,when:shipById[i.shipment_id].packed_at}))
+    .sort((x,y)=>new Date(y.when)-new Date(x.when));
+}
+function slotLines(slot){
+  if(slot&&slot.indexOf('Bonus')===0) return ['Wax melt','Lotion bar','Car diffuser'];
+  return [LINE_OF_SLOT[slot]||slot];
+}
+function optionsFor(slot,hist){
+  const lines=slotLines(slot), sent={};
+  hist.forEach(h=>{ if(!sent[h.sku]) sent[h.sku]=h.when; });
+  const sentScent={}; hist.forEach(h=>{ const k=(h.scent||'').toLowerCase(); if(!sentScent[k]) sentScent[k]=h.when; });
+  const opts=(CL.catalog||[]).filter(p=>lines.includes(p.line)).map(p=>{
+    const rep=sent[p.sku], scentRep=!rep&&sentScent[(p.scent||'').toLowerCase()];
+    return {p,rep,scentRep,out:p.available<=0};
+  });
+  // fresh + in stock first, then scent-only repeats, then repeats, then out of stock
+  const rank=o=>(o.out?3:0)+(o.rep?2:0)+(o.scentRep?1:0);
+  opts.sort((a,b)=>rank(a)-rank(b)||a.p.scent.localeCompare(b.p.scent));
+  return opts.map(o=>{
+    let tag=''; if(o.rep) tag=' ⚠ SENT '+mon(o.rep).toUpperCase(); else if(o.scentRep) tag=' · scent sent '+mon(o.scentRep);
+    const lineTag=lines.length>1?' ['+o.p.line+']':'';
+    return `<option value="${esc(o.p.sku)}"${o.out?' disabled':''}>${esc(o.p.scent)}${lineTag} (${o.p.available} left)${tag}${o.out?' · OUT':''}</option>`;
+  }).join('');
+}
+
+function render(){
+  const toPack=CL.ships.filter(s=>s.status==='to_pack');
+  const packed=CL.ships.filter(s=>s.status==='packed').sort((a,b)=>new Date(b.packed_at)-new Date(a.packed_at));
+  $('#cl-topack').textContent=toPack.length;
+  $('#cl-items').textContent=toPack.reduce((n,s)=>n+(s.slots||[]).length,0);
+  $('#cl-members').textContent=new Set(CL.ships.filter(s=>s.status!=='skipped').map(s=>s.customer_email)).size;
+  $('#cl-packed').textContent=packed.length;
+  $('#cl-empty').style.display=toPack.length?'none':'block';
+
+  $('#cl-queue').innerHTML=toPack.map(s=>{
+    const hist=historyFor(s.customer_email);
+    const histHtml=hist.length?hist.slice(0,12).map(h=>`<span class="pill">${esc(h.scent)} · ${esc(h.line||'')} · ${mon(h.when)}</span>`).join(' ')
+      :'<span class="dim">First box, nothing sent yet</span>';
+    const slots=(s.slots||[]).length?(s.slots):['Soap bar'];
+    const pickers=slots.map((sl,i)=>`<div style="display:flex;gap:8px;align-items:center;margin:6px 0">
+        <span class="mono dim" style="width:150px;font-size:12px">${esc(sl)}</span>
+        <select class="cl-pick" data-ship="${s.id}" data-slot="${esc(sl)}" style="flex:1;min-width:0;background:var(--bg);border:1px solid var(--line);color:var(--txt);padding:8px;border-radius:6px">
+          <option value="">Choose…</option>${CL.catalog?optionsFor(sl,hist):''}
+        </select></div>`).join('');
+    return `<div class="card" style="background:var(--panel2);margin:12px 0">
+      <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap">
+        <div><b>${esc(s.customer_name||s.customer_email||'Unknown')}</b> <span class="dim mono" style="font-size:12px">${esc(s.order_name||'')} · ${day(s.order_date)}</span></div>
+        <div><span class="pill sd">${esc(s.plan||'')}${s.variant_title&&s.variant_title!=='Mix & Match Box'?' · '+esc(s.variant_title):''}</span></div>
+      </div>
+      ${s.scents_avoid?`<div style="margin:8px 0;color:var(--warn)">🚫 Avoid: ${esc(s.scents_avoid)}</div>`:''}
+      <div style="margin:8px 0;font-size:12px"><span class="dim mono">ALREADY SENT:</span> ${histHtml}</div>
+      ${CL.catalog?pickers:'<div class="dim">Loading products…</div>'}
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px">
+        <button class="btn ghost sm cl-skip" data-ship="${s.id}">Skip this month</button>
+        <button class="btn sm cl-pack" data-ship="${s.id}">Mark packed</button>
+      </div></div>`;
+  }).join('');
+
+  $('#cl-hist-empty').style.display=packed.length?'none':'block';
+  $('#cl-hist').innerHTML=packed.map(s=>{
+    const its=CL.items.filter(i=>i.shipment_id===s.id).map(i=>esc(i.product_title)).join(', ');
+    return `<tr><td class="mono">${day(s.packed_at)}</td><td class="mono">${esc(s.order_name||'')}</td>
+      <td>${esc(s.customer_name||s.customer_email||'')}</td><td>${esc(s.plan||'')}${s.variant_title&&s.variant_title!=='Mix & Match Box'?' · '+esc(s.variant_title):''}</td><td>${its}</td></tr>`;
+  }).join('');
+
+  // warn if the same product is picked twice in one box
+  A('.cl-pick').forEach(sel=>sel.onchange=()=>{
+    const box=A(`.cl-pick[data-ship="${sel.dataset.ship}"]`).map(x=>x.value).filter(Boolean);
+    const dup=box.length!==new Set(box).size;
+    if(dup) toast('Heads up: same item picked twice in this box');
+  });
+  A('.cl-pack').forEach(b=>b.onclick=()=>packShip(b.dataset.ship,b));
+  A('.cl-skip').forEach(b=>b.onclick=()=>skipShip(b.dataset.ship));
+}
+
+async function packShip(id,btn){
+  const sels=A(`.cl-pick[data-ship="${id}"]`);
+  if(sels.some(s=>!s.value)){toast('Pick an item for every slot');return;}
+  const bySku=Object.fromEntries((CL.catalog||[]).map(p=>[p.sku,p]));
+  const items=sels.map(s=>{const p=bySku[s.value];return{slot:s.dataset.slot,sku:p.sku,title:p.title,scent:p.scent,line:p.line,inventory_item_id:p.inventory_item_id};});
+  const deduct=$('#cl-deduct').checked;
+  if(!confirm('Mark packed?\n\n'+items.map(i=>'• '+i.title).join('\n')+(deduct?'\n\nThis also deducts these from Shopify stock.':''))) return;
+  btn.disabled=true;btn.textContent='Packing…';
+  try{
+    const r=await callClub({action:'pack',shipment_id:id,items,deduct});
+    toast('Packed '+r.packed+' item'+(r.packed===1?'':'s')+(r.stock_adjusted?' · stock updated':''));
+    if(r.order_note!=='ok') status('Packed, but the Shopify order note failed: '+r.order_note,true);
+    await loadLocal(); await loadCatalog(true); render();
+  }catch(e){status('Pack failed: '+e.message,true);btn.disabled=false;btn.textContent='Mark packed';}
+}
+async function skipShip(id){
+  if(!confirm('Skip this box? It will be hidden from the pack list (no stock changes).')) return;
+  const{error}=await sb.from('club_shipments').update({status:'skipped',notes:'Skipped in SoapDock'}).eq('id',id);
+  if(error){status(error.message,true);return;}
+  await loadLocal();render();
+}
+async function syncNow(){
+  status('Syncing club orders from Shopify…');
+  try{
+    const r=await callClub({action:'sync'});
+    await loadLocal(); await loadCatalog(true);
+    status('Synced '+r.seen+' club order'+(r.seen===1?'':'s')+' · '+r.added+' new · '+new Date().toLocaleTimeString());
+    render();
+  }catch(e){status('Sync failed: '+e.message,true);}
+}
+async function open(){
+  if(!CL.loaded){CL.loaded=true;$('#cl-sync').onclick=syncNow;}
+  await loadLocal(); render();
+  try{ await loadCatalog(); render(); }catch(e){status('Could not load products from Shopify: '+e.message,true);}
+}
+const navBtn=document.querySelector('nav button[data-v="club"]');
+if(navBtn){const prev=navBtn.onclick;navBtn.addEventListener('click',()=>open());}
+})();
+
 </script>
 </body>
 </html>
