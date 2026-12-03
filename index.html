@@ -187,7 +187,7 @@
     <button data-v="builder">Recipe Builder</button>
     <button data-v="molds">Molds</button>
     <button data-v="ingredients">On Hand</button>
-    <button data-v="club">Club</button>
+    <button data-v="club">Bow Box</button>
     <div class="navdrop" id="navPricing">
       <button type="button" class="navdrop-toggle">Pricing <span style="font-size:10px">▾</span></button>
       <div class="navmenu">
@@ -199,17 +199,17 @@
     </div>
   </nav>
 
-  <!-- MONTHLY CLUB -->
+  <!-- BOW BOX (monthly club) -->
   <div class="view" id="v-club">
     <div class="row" style="margin-bottom:18px">
       <div class="card stat"><div class="v" id="cl-topack">0</div><div class="l">Boxes to pack</div></div>
       <div class="card stat"><div class="v" id="cl-items">0</div><div class="l">Items needed</div></div>
-      <div class="card stat"><div class="v" id="cl-members">0</div><div class="l">Club members</div></div>
+      <div class="card stat"><div class="v" id="cl-members">0</div><div class="l">Bow Box members</div></div>
       <div class="card stat"><div class="v" id="cl-packed">0</div><div class="l">Boxes packed (all time)</div></div>
     </div>
     <div class="card" style="margin-bottom:18px">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
-        <h2 style="margin:0">Monthly Club · boxes to pack</h2>
+        <h2 style="margin:0">Bow Box · boxes to pack</h2>
         <div style="display:flex;gap:8px;align-items:center">
           <label class="dim mono" style="font-size:12px"><input type="checkbox" id="cl-deduct" checked> deduct stock in Shopify</label>
           <button class="btn ghost sm" id="cl-sync">↻ Sync from Shopify</button>
@@ -3096,11 +3096,11 @@ async function skipShip(id){
   await loadLocal();render();
 }
 async function syncNow(){
-  status('Syncing club orders from Shopify…');
+  status('Syncing Bow Box orders from Shopify…');
   try{
     const r=await callClub({action:'sync'});
     await loadLocal(); await loadCatalog(true);
-    status('Synced '+r.seen+' club order'+(r.seen===1?'':'s')+' · '+r.added+' new · '+new Date().toLocaleTimeString());
+    status('Synced '+r.seen+' Bow Box order'+(r.seen===1?'':'s')+' · '+r.added+' new · '+new Date().toLocaleTimeString());
     render();
   }catch(e){status('Sync failed: '+e.message,true);}
 }
