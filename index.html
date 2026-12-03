@@ -3200,7 +3200,7 @@ function render(){
   const list=live.filter(inLine);
   const az=(a,b)=>a.scent.localeCompare(b.scent);
   const out=list.filter(i=>i.qty<=0).sort((a,b)=>(a.qty<0||b.qty<0)?a.qty-b.qty:az(a,b));
-  const low=list.filter(i=>i.qty>=1&&i.qty<=LOW_MAX).sort(az);
+  const low=list.filter(i=>i.qty>=1&&i.qty<=LOW_MAX).sort((a,b)=>a.qty-b.qty||az(a,b));
   const good=list.filter(i=>i.qty>LOW_MAX).sort(az);
   const ret=ST.items.filter(i=>ST.retired[i.sku]&&inLine(i)).sort(az);
   const none='<span class="dim">Nothing here</span>';
