@@ -1242,34 +1242,69 @@ function stockNotes(){ // refresh the notes beside the amount boxes without touc
 // -- voice --
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 function invStatus(m,bad){const e=$('#invStatus');e.textContent=m;e.style.color=bad?'var(--bad)':'var(--dim)';}
-function invMicUI(){const b=$('#invMic');b.classList.toggle('on',invListening);b.setAttribute('aria-pressed',invListening);
-  $('#invMicLbl').textContent=invListening?'Listening… tap when done':'Tap to talk';}
+// The iPad's listener can stall without any error, so each session is watched: it has to start, and it has to hear something.
+// A stalled session is dropped and a fresh one started once; if that stalls too, she is pointed to the keyboard's microphone.
+let micTry=0, micLive=false, micStopping=false, micWorked=false;
+const MIC_START=2500, MIC_ASK=15000, MIC_QUIET=8000, MIC_GAP=350, PAUSE_DONE=1800, PAUSE_MORE=3500;
+function invMicUI(){const b=$('#invMic');b.classList.toggle('on',invListening&&micLive);b.setAttribute('aria-pressed',invListening);
+  $('#invMicLbl').textContent=!invListening?'Tap to talk':micLive?'Listening… stops when you pause':'Starting…';}
+// done talking: a name and an amount need only a short pause, half a sentence gets longer
+let invPause=null;
+function saidAll(t){try{const g=cc().each?parseSupply(t):parseSpeech(t);return g.length>0&&g.every(x=>x.name&&x.amt!=null);}catch(e){return false;}}
+function micStop(){ // give the last words a moment to land
+  clearTimeout(invPause);invPause=null;if(!invListening||micStopping)return;micStopping=true;
+  $('#invMicLbl').textContent='Working…';clearTimeout(invTimer);invTimer=setTimeout(invFinish,1200);try{invRec.stop();}catch(e){}
+}
+function micDrop(){ // let go of the microphone completely
+  clearTimeout(invTimer);clearTimeout(invPause);invPause=null;const r=invRec;invRec=null;
+  if(r){r.onstart=r.onaudiostart=r.onresult=r.onerror=r.onend=null;try{r.abort();}catch(e){}}}
 function invFinish(){
-  clearTimeout(invTimer);if(!invRec)return;
-  const r=invRec;invRec=null;r.onresult=r.onerror=r.onend=null;try{r.abort();}catch(e){}
-  invListening=false;invMicUI();
+  if(!invListening)return;micDrop();
+  invListening=micLive=micStopping=false;invMicUI();
   const t=invHeard.trim();invHeard='';$('#invLive').textContent='';
   if(t)invTake(t);else if(!$('#invStatus').dataset.err)invStatus("Didn't hear anything. Tap and try again.");
 }
-$('#invMic').onclick=()=>{
-  if(invListening){ // second tap: stop, give the last words a moment to land
-    $('#invMicLbl').textContent='Working…';try{invRec.stop();}catch(e){}
-    clearTimeout(invTimer);invTimer=setTimeout(invFinish,1500);return;}
-  if(!SR){invStatus("This browser can't listen directly. Tap the box below and use the microphone on the keyboard.",true);$('#invText').focus();return;}
-  const r=new SR();r.lang='en-US';r.continuous=true;r.interimResults=true;invHeard='';delete $('#invStatus').dataset.err;
-  r.onresult=e=>{let t='';for(let i=0;i<e.results.length;i++){const p=e.results[i][0].transcript.trim();
+function micHelp(why){
+  micDrop();invListening=micLive=micStopping=false;invMicUI();$('#invLive').textContent='';invHeard='';$('#invStatus').dataset.err='1';
+  invStatus(why||"The microphone isn't answering. Tap the box below and use the microphone on the keyboard instead."+(navigator.standalone?' It may also work better if you open SoapDock in Safari instead of from the home screen.':''),true);
+  $('#invText').style.borderColor='var(--accent)';
+}
+function micStalled(){ // one fresh start by itself, then the keyboard
+  if(!invListening)return;
+  if(invHeard.trim()||micStopping){invFinish();return;}
+  if(micTry>=1){micHelp();return;}
+  micTry++;micDrop();micLive=false;invMicUI();invTimer=setTimeout(micStart,MIC_GAP);
+}
+function micStart(){
+  micDrop();const r=new SR();r.lang='en-US';r.continuous=true;r.interimResults=true;invHeard='';micLive=micStopping=false;
+  const up=()=>{if(invRec!==r||micLive)return;micLive=micWorked=true;invMicUI();invStatus(cc().say);clearTimeout(invTimer);invTimer=setTimeout(micStalled,MIC_QUIET);};
+  r.onstart=r.onaudiostart=up;
+  r.onresult=e=>{if(invRec!==r)return;up();if(!micStopping)clearTimeout(invTimer);let t='';for(let i=0;i<e.results.length;i++){const p=e.results[i][0].transcript.trim();
       t=p.toLowerCase().startsWith(t.toLowerCase())?p:t+' '+p;t=t.trim();}
-    invHeard=t;$('#invLive').textContent=t;};
-  r.onerror=e=>{if(e.error==='aborted'||e.error==='no-speech')return;
-    $('#invStatus').dataset.err='1';
-    invStatus(e.error==='not-allowed'?'The microphone is blocked. Allow it for this site in Safari, then tap again.':
-      e.error==='service-not-allowed'?'Dictation is off or not available here. Turn on Dictation in the iPad keyboard settings and open this page in Safari, or use the box below.':
-      'Listening failed ('+e.error+'). Try again, or use the box below.',true);};
-  r.onend=()=>invFinish();
-  invRec=r;
-  try{r.start();}catch(e){invRec=null;invStatus('Could not start listening. Try again.',true);return;}
-  invListening=true;invMicUI();invStatus(cc().say);
+    const more=t!==invHeard;invHeard=t;$('#invLive').textContent=t;
+    if(!micStopping&&(more||!invPause)){clearTimeout(invPause);invPause=setTimeout(micStop,saidAll(t)?PAUSE_DONE:PAUSE_MORE);}};
+  r.onerror=e=>{if(invRec!==r||e.error==='aborted'||e.error==='no-speech')return; // onend follows these
+    if(e.error==='service-not-allowed'){micHelp('Listening is turned off on this iPad. Turn on Siri and Dictation in Settings and open this page in Safari, or use the box below.');return;}
+    if(e.error==='not-allowed'&&!micTry){micHelp('The microphone is blocked. Allow it for this site in Safari, then tap again, or use the box below.');return;}
+    micStalled();};
+  r.onend=()=>{if(invRec===r)micStalled();};
+  invRec=r;invListening=true;invMicUI();
+  try{r.start();}catch(e){invTimer=setTimeout(micStalled,0);return;}
+  // until it has worked once since the page opened, the iPad may be showing its Allow question: wait for her answer
+  if(micWorked){invTimer=setTimeout(micStalled,MIC_START);return;}
+  invTimer=setTimeout(()=>{invStatus('Waiting for the microphone. If the iPad is asking, tap Allow.');invTimer=setTimeout(micStalled,MIC_ASK-MIC_START);},MIC_START);
+  if(navigator.permissions&&navigator.permissions.query)navigator.permissions.query({name:'microphone'}).then(q=>{
+    if(q.state==='granted'&&invRec===r&&!micLive){clearTimeout(invTimer);invTimer=setTimeout(micStalled,MIC_START);}}).catch(()=>{});
+}
+$('#invMic').onclick=()=>{
+  if(!SR){invStatus("This browser can't listen directly. Tap the box below and use the microphone on the keyboard.",true);$('#invText').focus();return;}
+  if(invListening&&micLive){micStop();return;} // tapping still ends it right away
+  delete $('#invStatus').dataset.err;$('#invText').style.borderColor='var(--line)';$('#invLive').textContent='';
+  micTry=0;invStatus('');micStart(); // also the way out if it is stuck on Starting
 };
+// a session left open by a reload or by switching apps can block the next one
+window.addEventListener('pagehide',invFinish);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)invFinish();});
 const newCardId=()=>'c'+Math.random().toString(36).slice(2);
 // every place she buys from: the four fragrance suppliers, plus any vendor already in SoapDock
 function supNames(){return [...new Set(SUP_ALIAS.map(s=>s[0]).concat([...PUR.map(p=>p.vendor),...PLIST.map(p=>p.supplier),...ING.map(i=>i.supplier),...SUPPLY.map(i=>i.supplier)].map(x=>(x||'').trim()).filter(Boolean)))].sort((a,b)=>a.localeCompare(b));}
