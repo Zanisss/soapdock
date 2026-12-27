@@ -52,7 +52,13 @@ function aiWanted(text){
   const got=parseSpeech(text);if(!got.length)return true;
   return got.some(g=>{const m=matchOils(g.name,g.supplier,'frag');return !m.list.length||m.supMiss||(!m.pick&&nameScore(invKey(g.name),invKey(m.list[0].name))<.8);});
 }
-let aiSeq=0,lastUndo=null;
+let aiSeq=0,lastUndo=null,aiAsk=null;
+// "4 ounces" right after "What size is the bottle?" is the answer, not a new amount: read both phrases together
+function aiAnswer(text){
+  const q=aiAsk;aiAsk=null;if(!q||Date.now()-q.at>90000||!invCards.some(c=>q.ids.includes(c.id)))return null;
+  if(text.toLowerCase().replace(/[^a-z ]/g,' ').split(/\s+/).some(w=>w&&!/^(it|its|s|is|was|a|an|the|in|that|thats|bottle|one|two|three|four|five|six|eight|ten|sixteen|twelve|ounces?|oz|size|about|i|think|yes|yeah|probably|pound)$/.test(w)))return null;
+  invCards=invCards.filter(c=>!q.ids.includes(c.id));return q.text+'. The bottle size is: '+text;
+}
 // what "that" means: the card still waiting, or else the newest thing saved today
 function aiLast(){
   const c=invCards.find(x=>x.cat==='frag'&&!x.old);if(c){const a=c.pick&&itemOf(c.pick,'frag');return{card:c,name:a?a.name:c.name,supplier:a?a.supplier:c.supplier,ounces:c.oz===''?null:+c.oz};}
@@ -70,12 +76,13 @@ async function aiTake(text){
   if(r.action==='change_last'&&last&&r.items.length===1){
     const i=r.items[0],same=i.oils.find(o=>o.name===last.name&&o.supplier===(i.supplier||last.supplier)),o=same||(i.sure&&i.oils[0]),a=o&&toAdd(o),oz=i.ounces!=null?i.ounces:last.ounces;
     if(a&&oz!=null){
-      if(last.card){const c=last.card;Object.assign(c,{name:a.name,supplier:a.supplier,pick:a.id,list:[a,...c.list.filter(x=>x.id!==a.id)],oz,unit:'oz',supMiss:false,isNew:false});invStatus('Changed: '+a.name+', '+oz+' oz. Tap Save if that is right.');renderInvCards();return;}
+      if(last.card){const c=last.card;Object.assign(c,{name:a.name,supplier:a.supplier,pick:a.id,list:[a,...c.list.filter(x=>x.id!==a.id)],oz,guess:!!i.guessed,unit:'oz',supMiss:false,isNew:false});invStatus('Changed: '+a.name+', '+oz+' oz. Tap Save if that is right.');renderInvCards();return;}
       await aiChange(last,a,oz,text);return;}
   }
   const fresh=r.items.map(i=>{const list=i.oils.map(toAdd).filter(Boolean),n=list[0];
-    return{id:newCardId(),cat:'frag',heard:text,name:n?n.name:i.new_name||text,supplier:i.supplier,oz:i.ounces==null?'':i.ounces,unit:'oz',list,pick:i.sure&&n?n.id:null,supMiss:!!(i.supplier&&n&&!list.some(x=>x.supplier===i.supplier)),isNew:false};});
+    return{id:newCardId(),cat:'frag',heard:text,name:n?n.name:i.new_name||text,supplier:i.supplier,oz:i.ounces==null?'':i.ounces,guess:!!i.guessed,unit:'oz',list,pick:i.sure&&n?n.id:null,supMiss:!!(i.supplier&&n&&!list.some(x=>x.supplier===i.supplier)),isNew:false};});
   flyClose();document.querySelectorAll('.lrow.on').forEach(e=>e.classList.remove('on'));placeCards(fresh,text,'frag');
+  if(r.say&&fresh.some(c=>c.oz==='')){invStatus(r.say);aiAsk={text,ids:fresh.map(c=>c.id),at:Date.now()};}
 }
 async function aiChange(last,a,oz,text){ // correct something already saved, with an Undo
   const r=last.row,had=[...r.left],k=had.lastIndexOf(last.ounces),added=[],removed=[];if(k>=0)had.splice(k,1);else had.pop();
@@ -94,7 +101,7 @@ async function aiChange(last,a,oz,text){ // correct something already saved, wit
   invStatus('Heard: “'+text+'”');toast('Changed: '+a.name+', '+oz+' oz');renderInvCards();renderInvList();invTop();vanFill([a.id]);
 }
 window.aiUndo=()=>lastUndo&&lastUndo.go();
-function invTake(text){if((invCat||'frag')==='frag'&&aiWanted(text)){aiTake(text);return;}aiSeq++;invTakePlain(text);}
+function invTake(text){const both=(invCat||'frag')==='frag'&&aiAnswer(text);if(both){aiTake(both);return;}if((invCat||'frag')==='frag'&&aiWanted(text)){aiTake(text);return;}aiSeq++;invTakePlain(text);}
 function invTakePlain(text){
 ''')
 sub("  // the newest goes on top. A leftover card goes away", "  placeCards(fresh,text,cat);\n}\nfunction placeCards(fresh,text,cat){\n  // the newest goes on top. A leftover card goes away")
@@ -104,6 +111,11 @@ sub("""<div style="display:flex;gap:10px;margin-top:14px"><button type="button" 
 # ---- once an oil is picked, don't lay out the others like a question ----
 sub("      ${opts?`<div style=\"margin-top:16px;border-top", "      ${c.pick&&c.list.length>1&&!c.open&&!c.isNew?`<button type=\"button\" onclick=\"invOpenList('${c.id}')\" style=\"background:none;border:none;color:var(--accent);font-family:var(--sans);font-size:16px;padding:14px 0 4px;cursor:pointer\">Not that one? See ${c.list.length-1} more</button>`:opts?`<div style=\"margin-top:16px;border-top")
 sub("window.invPick=(id,a)=>{const c=invCard(id);c.pick=a;", "window.invOpenList=id=>{invCard(id).open=true;renderInvCards();};\nwindow.invPick=(id,a)=>{const c=invCard(id);c.pick=a;c.open=false;")
+
+# ---- an amount judged by eye is marked as a guess until she types over it ----
+sub("<label>${lbl}</label><div style=\"display:flex;gap:10px\"><input id=\"oz-", "<label>${lbl}</label>${c.guess?`<div class=\"warn\" id=\"gs-${c.id}\" style=\"margin:0 0 10px\">That is a guess from how you described it. Change it if it looks off.</div>`:''}<div style=\"display:flex;gap:10px\"><input id=\"oz-")
+sub("const c=invCard(id);c.oz=v;cardBtns(c);", "const c=invCard(id);c.oz=v;if(c.guess){c.guess=false;const g=document.getElementById('gs-'+id);if(g)g.remove();}cardBtns(c);")
+sub("!c.pick?'Which one is it?':'';", "!c.pick?(frag&&c.list.length>1&&c.list.filter(a=>invKey(a.name)===invKey(c.list[0].name)).length>1?'Which supplier is it from?':'Which one is it?'):'';")
 
 # ---- open on the counting screen ----
 sub("\ninit();\n", "\ninit();\n{const t=setInterval(()=>{if(ADDIN.length){clearInterval(t);document.querySelector('nav.tabs button[data-v=inv]').click();invGoCat('frag');}},200);}\n")
