@@ -117,7 +117,7 @@
   .hist-card .dt{font-family:var(--mono);font-size:12px;color:var(--dim)}
   .hist-card .meta{font-family:var(--mono);font-size:13px;color:var(--dim);margin-top:6px}
   .chip{display:inline-block;background:var(--panel2);border:1px solid var(--line);border-radius:20px;padding:3px 10px;font-family:var(--mono);font-size:11px;color:var(--dim);margin:4px 4px 0 0}
-  .inv-mic{width:132px;height:132px;border-radius:50%;border:none;background:var(--accent);color:#04110f;display:flex;align-items:center;justify-content:center;margin:0 auto;cursor:pointer}
+  .inv-mic{width:116px;height:116px;border-radius:50%;border:none;background:var(--accent);color:#04110f;display:flex;align-items:center;justify-content:center;margin:0 auto;cursor:pointer}
   .inv-mic svg{width:56px;height:56px}
   .inv-mic.on{background:var(--bad);animation:invpulse 1.4s ease-out infinite}
   @keyframes invpulse{0%{box-shadow:0 0 0 0 rgba(255,107,107,.5)}100%{box-shadow:0 0 0 26px rgba(255,107,107,0)}}
@@ -276,21 +276,24 @@
       <h2 class="sec" id="invTitle">Fragrance oils</h2>
       <div class="card" style="text-align:center">
         <button type="button" class="inv-mic" id="invMic" aria-label="Tap to talk" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
-        <div id="invMicLbl" style="font-size:19px;font-weight:600;margin-top:16px">Tap to talk</div>
+        <div id="invMicLbl" style="font-size:19px;font-weight:600;margin-top:12px">Tap to talk</div>
         <div id="invLive" style="font-size:18px;margin-top:8px;min-height:24px"></div>
         <div id="invStatus" class="dim" style="font-size:15px;line-height:1.5" role="status">Try “High Tide from Nature's Garden, six ounces”</div>
         <div style="display:flex;gap:10px;margin-top:16px"><input id="invText" placeholder="or type it here" autocapitalize="off" autocorrect="off" style="flex:1;min-width:0;background:var(--bg);border:1px solid var(--line);color:var(--txt);padding:14px;border-radius:10px"><button type="button" class="bigbtn inv-ghost" id="invGo" style="width:auto;padding:14px 20px;font-size:16px">Find</button></div>
       </div>
       <div id="invCards"></div>
+      <div id="invLast" aria-live="polite"></div>
       <div class="card" id="rsCard">
-        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
-          <div style="flex:1;min-width:150px;font-size:20px;font-weight:600">Restock <span class="mono" id="rsCount" style="color:var(--warn)"></span></div>
+        <button type="button" id="rsToggle" aria-expanded="false" aria-controls="rsBody" style="display:flex;align-items:center;gap:12px;width:100%;background:none;border:none;color:var(--txt);font-family:var(--sans);font-size:18px;font-weight:600;text-align:left;padding:4px 0;cursor:pointer"><span style="flex:1">Restock</span><span class="mono" id="rsCount" style="color:var(--warn)"></span><span class="arr" id="rsArr" style="transition:transform .15s">›</span></button>
+        <div id="rsBody" style="display:none">
+        <div style="display:flex;justify-content:flex-end;margin-top:10px">
           <label class="dim" style="display:flex;align-items:center;gap:8px;font-size:15px">at or under <input id="rsMax" type="number" inputmode="decimal" step="0.5" min="0" style="width:70px;text-align:center;background:var(--bg);border:1px solid var(--line);color:var(--txt);padding:11px 6px;border-radius:9px;font-family:var(--mono)"> <span id="rsUnit">oz</span></label>
         </div>
         <div id="rsList" style="margin-top:12px"></div>
         <button type="button" class="bigbtn" id="rsGo" style="margin-top:14px">Check today's prices</button>
         <div class="dim" id="rsStatus" role="status" style="font-size:14px;margin-top:10px"></div>
         <div id="rsHeld"></div>
+        </div>
       </div>
       <h2 class="sec" style="margin-top:24px">On hand <span id="invCount"></span></h2>
       <input id="invSearch" placeholder="Search what you counted…" style="display:none;width:100%;background:var(--panel);border:1px solid var(--line);color:var(--txt);padding:13px;border-radius:10px;margin-bottom:12px">
@@ -1568,7 +1571,7 @@ window.invRestock=()=>{invCat=null;invShow('restock');$('#rsAllStatus').textCont
 const BATCH_OZ=4; // fragrance in one batch
 const LIVE_CATS=[['frag','Fragrances'],['mica','Micas'],['adds','Clays, salts & extras'],['help','Additives']];
 let liveCat='frag',liveSort='most',liveEnough=false,liveQ='',baseRec=null,baseOpen=false;
-function invShow(v){ flyClose(); $('#invRestockV').style.display=v==='restock'?'block':'none';
+function invShow(v){ flyClose();lastEdit=false;rsFold(false); $('#invRestockV').style.display=v==='restock'?'block':'none';
   // 'live' | 'home' (count) | category
   const cat=CATS[v]?v:null;
   $("#invNow").style.display=v==='live'?'block':'none';$('#invHome').style.display=v==='home'?'block':'none';$('#invMain').style.display=cat?'block':'none';
@@ -1680,7 +1683,7 @@ function flyPlace(){ // beside the list on the iPad; over it on a phone. It foll
 }
 window.addEventListener('scroll',()=>{if(liveOpen)flyPlace();},{passive:true});window.addEventListener('resize',flyPlace);
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&liveOpen&&!document.querySelector('.sheet-overlay.show'))liveFly(null);});
-window.liveFly=k=>{liveOpen=k===liveOpen?null:k;invOpen=null;if(invCat)renderInvList();else renderLive();if(liveOpen){$('#liveFly').scrollTop=0;if((invCat||liveCat)==='frag')vanFill([liveOpen]);}};
+window.liveFly=k=>{liveOpen=k===liveOpen?null:k;invOpen=null;lastEdit=false;if(invCat)renderInvList();else renderLive();if(liveOpen){$('#liveFly').scrollTop=0;if((invCat||liveCat)==='frag')vanFill([liveOpen]);}};
 $('#liveSearch').addEventListener('input',()=>{liveQ=$('#liveSearch').value;renderLive();});
 $('#liveClear').onclick=()=>{liveQ=$('#liveSearch').value='';renderLive();$('#liveSearch').focus();};
 $('#liveSort').addEventListener('change',()=>liveSet('sort',$('#liveSort').value));
@@ -1717,6 +1720,7 @@ async function shipSync(){
 
 // -- cards --
 function renderInvCards(){
+  setTimeout(renderLast,0);
   invKeep();
   $('#invCards').innerHTML=invCards.filter(c=>c.cat===invCat).map((c,i,all)=>{
     const K=CATS[c.cat],frag=c.cat==='frag',ship=!!K.each,cur=c.pick&&invCurrent(c.pick,c.cat);
@@ -1783,7 +1787,7 @@ window.invSave=async(id,add)=>{
     else{const r=await sb.from('addins').insert({type:'fragrance',name:titled(c.name),supplier:c.supplier||null,cost:0}).select().single();if(r.error)return fail(r.error.message);
       ADDIN.push(r.data);c.pick=r.data.id;c.supMiss=false;c.look4=true;}}
   if(c.isNew){const look=c.cat==='ship'&&!!c.look,r=await makeItem(c.cat,titled(c.name),{supplier:c.supplier||null,...(c.cat==='ship'?{track:look?'look':'count',per_order:!look&&c.per?1:0}:{})});if(r.error)return fail(r.error.message);
-    if(look){c.busy=false;invCards=invCards.filter(x=>x.id!==id);toast('Added');renderInvCards();renderInvList();return;}
+    if(look){c.busy=false;invCards=invCards.filter(x=>x.id!==id);toast('Added');renderInvCards();renderInvList();invTop();return;}
     c.pick=r.data.id;c.list=[r.data];c.isNew=false;}
   const a=itemOf(c.pick,c.cat);if(!a)return fail('that item is gone');
   if(keepsSup(c.cat)&&c.supplier&&c.supplier!==a.supplier){const r=await itemSave(a,c.cat,{supplier:c.supplier});if(r.error)return fail(r.error.message);}
@@ -1792,9 +1796,11 @@ window.invSave=async(id,add)=>{
   const {data,error}=await cntInsert({cat:c.cat,addin_id:a.id,name:a.name,supplier:a.supplier||null,oz,bottles,heard:c.heard});
   if(error)return fail(error.message);
   c.busy=false;FCOUNT.push(data);invCards=invCards.filter(x=>x.id!==id);
-  toast('Saved: '+amt(c.cat,oz)+(bottles.length>1?' in '+bottles.length+' '+CATS[c.cat].w+'s':''));renderInvCards();renderInvList();
+  toast('Saved: '+amt(c.cat,oz)+(bottles.length>1?' in '+bottles.length+' '+CATS[c.cat].w+'s':''));renderInvCards();renderInvList();invTop();
   if(c.look4){vanTried.add('p'+a.id);pageFind(a.id,true);}
 };
+function invTop(){const el=invCards.some(c=>c.cat===invCat)?$('#invCards'):null; // more cards waiting: go to those, else back to the mic
+  window.scrollTo({top:el?Math.max(0,window.scrollY+el.getBoundingClientRect().top-70):0,behavior:'smooth'});}
 window.invCountOne=id=>{ // from the "not counted yet" list
   const a=itemOf(id,invCat);if(!a)return;const K=cc();
   const c={id:newCardId(),cat:invCat,heard:'picked from list',name:a.name,supplier:null,oz:'',unit:K.def||K.units[0],list:[a],pick:a.id,supMiss:false,isNew:false};
@@ -1803,7 +1809,19 @@ window.invCountOne=id=>{ // from the "not counted yet" list
 
 // -- edit panel: fix amounts, or pour containers together --
 let invOpen=null;
-window.invBottles=id=>{invOpen=invOpen===id?null:id;renderInvList();
+// -- the latest count, right under the mic: she sees what was saved, and can fix it there --
+let lastEdit=false;
+function renderLast(){
+  const box=$('#invLast'),t=localDay(new Date());if(!invCat||invCards.some(c=>c.cat===invCat)){box.innerHTML='';lastEdit=false;return;} // a card is waiting: that comes first
+  const c=onHandOf(invCat).sort((a,b)=>b.created_at.localeCompare(a.created_at))[0];
+  if(!c||localDay(c.created_at)!==t){box.innerHTML='';lastEdit=false;return;}
+  const frag=c.cat==='frag',out=c.onHand<=0,b='width:auto;font-size:15px;padding:11px 18px';
+  box.innerHTML=`<div class="card" style="border-color:var(--accent)"><div style="display:flex;align-items:flex-start;gap:14px"><div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:600;color:var(--good)">✓ Saved</div><div style="font-size:20px;font-weight:700;line-height:1.3;margin-top:2px">${esc(c.name)}</div>${c.supplier||frag?`<div class="dim" style="font-size:15px;margin-top:2px">${esc(c.supplier||'no supplier')}</div>`:''}${bottleText(c)?`<div style="font-size:15px;margin-top:4px">${bottleText(c)}</div>`:''}</div><b class="mono" style="font-size:26px;white-space:nowrap;color:${out?'var(--bad)':'var(--txt)'}">${out?'Out':amt(c.cat,c.onHand)}</b></div>
+    ${frag&&c.addin_id?`<div data-van="${c.addin_id}">${vanChip(c.addin_id)}</div>`:''}
+    ${lastEdit?`<div style="margin-top:14px">${bottlePanel(c)}</div>`:`<div style="display:flex;gap:10px;margin-top:14px"><button type="button" class="bigbtn inv-ghost" style="${b}" onclick="invLastEdit()">${keepsSup(c.cat)?'Edit':'Edit amount'}</button><button type="button" class="bigbtn inv-ghost" style="${b};color:var(--bad)" onclick="invDelete('${c.id}')">Delete</button></div>`}</div>`;
+}
+window.invLastEdit=()=>{liveOpen=invOpen=null;lastEdit=true;renderInvList();const z=document.querySelectorAll('#bp .bpz');if(z.length===1)z[0].focus();};
+window.invBottles=id=>{if(lastEdit){lastEdit=false;renderInvList();return;}invOpen=invOpen===id?null:id;renderInvList();
   const z=document.querySelectorAll('#bp .bpz');if(z.length===1)z[0].focus();};
 function bottlePanel(c){
   const K=CATS[c.cat],ship=!!K.each,W=ship?'How many':titled(K.w),b=ship?[Math.max(0,c.onHand)]:c.left.length?c.left:[0],many=b.length>1,u=unitFor(c.cat,c.onHand);
@@ -1838,17 +1856,17 @@ window.invPour=async(id,merge)=>{
     if(!nm){c.busy=false;toast('It needs a name');return;}
     if(nm!==row.name)o.name=nm;if(su!==(row.supplier||null))o.supplier=su;
     if(Object.keys(o).length){const r=await itemSave(row,cat,o);if(r.error){c.busy=false;toast('Not saved: '+r.error.message);return;}
-      if(!merge&&z.every(e=>e.value===e.defaultValue)){c.busy=false;invOpen=null;toast('Saved');renderInvCards();renderInvList();return;}}}
+      if(!merge&&z.every(e=>e.value===e.defaultValue)){c.busy=false;invOpen=null;lastEdit=false;toast('Saved');renderInvCards();renderInvList();return;}}}
   const {data,error}=await cntInsert({cat,addin_id:c.addin_id,name:row?row.name:c.name,supplier:row?row.supplier:c.supplier,oz,bottles:b,heard:merge?'combined':'edited amounts'});
   c.busy=false;if(error){toast('Not saved: '+error.message);return;}
-  FCOUNT.push(data);invOpen=null;toast((merge?'Combined: ':'Saved: ')+amt(cat,oz)+(merge?' total':''));renderInvCards();renderInvList();
+  FCOUNT.push(data);invOpen=null;lastEdit=false;toast((merge?'Combined: ':'Saved: ')+amt(cat,oz)+(merge?' total':''));renderInvCards();renderInvList();
 };
 window.invEmpty=async id=>{ // used up: stays on the list at 0 and shows under Restock
   const row=FCOUNT.find(x=>x.id===id),c=row&&onHandOf(row.cat||'frag').find(x=>x.id===id);if(!c||c.busy)return;
   if(!confirm((c.left.length>1&&c.cat!=='ship'?'Are all '+c.left.length+' '+CATS[c.cat].w+'s of '+c.name+' empty?':c.cat==='ship'?'Out of '+c.name+'?':'Is '+c.name+' empty?')+(c.cat==='frag'?' It stays on your list at 0. Tap Add to restock if you want it again.':' It stays on your list at 0 and goes on the restock list.')))return;
   const {data,error}=await cntInsert({cat:c.cat,addin_id:c.addin_id,name:c.name,supplier:c.supplier,oz:0,bottles:[],heard:'marked empty'});
   if(error){toast('Not saved: '+error.message);return;}
-  FCOUNT.push(data);invOpen=null;toast('Marked empty');renderInvCards();renderInvList();
+  FCOUNT.push(data);invOpen=null;lastEdit=false;toast('Marked empty');renderInvCards();renderInvList();
 };
 window.invDelete=async id=>{ // wipes every count for this item; the item itself stays in SoapDock
   const c=FCOUNT.find(x=>x.id===id);if(!c||c.busy)return;const frag=(c.cat||'frag')==='frag';
@@ -1856,7 +1874,7 @@ window.invDelete=async id=>{ // wipes every count for this item; the item itself
   c.busy=true;const q=sb.from(frag?'fragrance_counts':'stock_counts').delete();
   const {error}=await (c.addin_id?q.eq(frag?'addin_id':'item_id',c.addin_id):q.in('id',FCOUNT.filter(x=>countKey(x)===countKey(c)).map(x=>x.id)));
   c.busy=false;if(error){toast('Not deleted: '+error.message);return;}
-  FCOUNT=FCOUNT.filter(x=>countKey(x)!==countKey(c));invOpen=null;toast('Deleted');renderInvCards();renderInvList();
+  FCOUNT=FCOUNT.filter(x=>countKey(x)!==countKey(c));invOpen=null;lastEdit=false;toast('Deleted');renderInvCards();renderInvList();
 };
 function renderInvList(){
   renderInvHome();renderLive();renderRestockAll();if(!invCat)return;
@@ -1866,7 +1884,7 @@ function renderInvList(){
   $('#invCount').textContent=all.length?'· '+all.length:'';
   $('#invSearch').style.display=all.length>6?'block':'none';
   $('#invEmpty').style.display=all.length||(invCat==='ship'&&lookItems().length)?'none':'block';
-  $('#invList').innerHTML=itemRows(list);flyPick(list);
+  $('#invList').innerHTML=itemRows(list);flyPick(list);renderLast();
   // short lists also show what still needs counting, one tap each
   $('#invLook').innerHTML=invCat==='ship'?lookHTML():'';
   const done=new Set(all.map(c=>c.addin_id)),todo=isIng(invCat)||invCat==='ship'?poolOf(invCat).filter(a=>!done.has(a.id)).sort((a,b)=>a.name.localeCompare(b.name)):[];
@@ -1912,6 +1930,8 @@ function renderRestockAll(){
   $('#rsAll').innerHTML=g.length?g.map(([v,l])=>{const lk=v==='Packaging'?looks:[];return `<div class="card" style="margin-top:14px;padding-bottom:4px">${rsHead(v,l.length+lk.length)}<div style="margin-top:12px">${l.map(rsRow).join('')+lk.map(lookRow).join('')}</div></div>`;}).join('')
     :'<div class="empty" style="font-family:var(--sans);font-size:16px">Nothing to restock.</div>';
 }
+function rsFold(on){$('#rsBody').style.display=on?'block':'none';$('#rsToggle').setAttribute('aria-expanded',on);$('#rsArr').style.transform=on?'rotate(90deg)':'';}
+$('#rsToggle').onclick=()=>rsFold($('#rsBody').style.display==='none');
 function renderRestock(){
   const cat=invCat||'frag',K=CATS[cat],u=K.lu||(K.each?'':'oz'),items=rsItems(),looks=cat==='ship'?lookItems().filter(a=>a.low_since):[];$('#rsCount').textContent=(items.length+looks.length)||'';
   $('#rsUnit').textContent=u||'left';$('#rsMax').parentElement.style.display=cat==='frag'?'none':'flex';
