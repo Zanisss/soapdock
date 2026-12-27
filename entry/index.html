@@ -1092,6 +1092,8 @@ function vanOf(a){
     return{has,txt:has?'Vanilla '+t.replace('More than ','over ').replace(' - ',' to '):'No vanilla (0%)'};}
   return null;
 }
+function pageLink(a,label){const u=safeUrl(a&&a.product_url);
+  return u?`<a href="${esc(u)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="display:inline-block;color:var(--accent);padding:10px 14px 6px 0;font-size:15px">${label} ↗</a>`:'';}
 function vanChip(id){
   const a=ADDIN.find(x=>x.id===id);if(!a)return'';const v=vanOf(a);
   const box=(t,c)=>`<span style="display:inline-block;margin-top:8px;padding:4px 10px;border-radius:20px;border:1px solid ${c};color:${c};font-size:14px;font-weight:600">${esc(t)}</span>`;
@@ -1115,7 +1117,7 @@ function invCurrent(addinId){return fragOnHand().find(x=>x.addin_id===addinId);}
 function renderInvCards(){
   $('#invCards').innerHTML=invCards.map(c=>{
     const cur=c.pick&&invCurrent(c.pick);
-    const opts=c.list.map(a=>`<div class="mrow${c.pick===a.id?' on':''}" onclick="invPick('${c.id}','${a.id}')"><div style="min-width:0;flex:1"><div class="nm">${esc(a.name)}</div><div class="dim mono" style="font-size:12px;margin-top:2px">${esc(a.supplier||'no supplier')}${a.type==='eo'?' · essential oil':''}</div></div><span class="chk"><span>✓</span></span></div>`).join('');
+    const opts=c.list.map(a=>`<div class="mrow${c.pick===a.id?' on':''}" onclick="invPick('${c.id}','${a.id}')"><div style="min-width:0;flex:1"><div class="nm">${esc(a.name)}</div><div class="dim mono" style="font-size:12px;margin-top:2px">${esc(a.supplier||'no supplier')}${a.type==='eo'?' · essential oil':''}</div>${pageLink(a,'View page')}</div><span class="chk"><span>✓</span></span></div>`).join('');
     const hint=c.supMiss&&c.list.length?`No close match from ${esc(c.supplier)}. Pick one of these, or add it as new.`:!c.list.length?'Nothing close in the list. Fix the name, or add it as new.':!c.pick?'Which one is it?':'';
     const ready=c.pick&&c.oz!==''&&num(c.oz,-1)>=0;
     return `<div class="card" id="${c.id}">
@@ -1169,7 +1171,7 @@ function renderInvList(){
   $('#invCount').textContent=all.length?'· '+all.length:'';
   $('#invSearch').style.display=all.length>6?'block':'none';
   $('#invEmpty').style.display=all.length?'none':'block';
-  $('#invList').innerHTML=list.map(c=>`<div class="hist-card" style="display:flex;align-items:center;gap:12px"><div style="flex:1;min-width:0"><div class="nm">${esc(c.name)}</div><div class="meta">${esc(c.supplier||'no supplier')} · counted ${new Date(c.created_at).toLocaleDateString()}${c.used?' · '+r2(c.used)+' oz used since':''}</div>${c.addin_id?`<div data-van="${c.addin_id}">${vanChip(c.addin_id)}</div>`:''}</div><b class="mono" style="font-size:18px;white-space:nowrap;color:${c.onHand<=rsMax?'var(--warn)':'var(--accent)'}">${c.onHand} oz</b><span onclick="invUndo('${c.id}')" role="button" aria-label="Remove last count" style="color:var(--dim);font-size:22px;padding:6px;cursor:pointer">×</span></div>`).join('');
+  $('#invList').innerHTML=list.map(c=>`<div class="hist-card" style="display:flex;align-items:center;gap:12px"><div style="flex:1;min-width:0"><div class="nm">${esc(c.name)}</div><div class="meta">${esc(c.supplier||'no supplier')} · counted ${new Date(c.created_at).toLocaleDateString()}${c.used?' · '+r2(c.used)+' oz used since':''}</div>${c.addin_id?`<div data-van="${c.addin_id}">${vanChip(c.addin_id)}</div>`:''}${pageLink(ADDIN.find(x=>x.id===c.addin_id),'View page')}</div><b class="mono" style="font-size:18px;white-space:nowrap;color:${c.onHand<=rsMax?'var(--warn)':'var(--accent)'}">${c.onHand} oz</b><span onclick="invUndo('${c.id}')" role="button" aria-label="Remove last count" style="color:var(--dim);font-size:22px;padding:6px;cursor:pointer">×</span></div>`).join('');
 }
 $('#invSearch').addEventListener('input',renderInvList);
 
