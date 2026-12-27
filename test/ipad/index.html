@@ -1476,7 +1476,7 @@ async function aiTake(text){
       if(last.card){const c=last.card;Object.assign(c,{name:a.name,supplier:a.supplier,pick:a.id,list:[a,...c.list.filter(x=>x.id!==a.id)],oz,guess:!!i.guessed,unit:'oz',supMiss:false,isNew:false});invStatus('Changed: '+a.name+', '+oz+' oz. Tap Save if that is right.');renderInvCards();return;}
       await aiChange(last,a,oz,text);return;}
   }
-  const fresh=r.items.map(i=>{const list=i.oils.map(toAdd).filter(Boolean),n=list[0];
+  const fresh=r.items.map(i=>{let list=i.oils.map(toAdd).filter(Boolean);const n=list[0];if(!n&&i.new_name)list=matchOils(i.new_name,i.supplier,'frag').list; // nothing fits: still show the nearest ones
     return{id:newCardId(),cat:'frag',heard:text,name:n?n.name:i.new_name||text,supplier:i.supplier,oz:i.ounces==null?'':i.ounces,guess:!!i.guessed,unit:'oz',list,pick:i.sure&&n?n.id:null,supMiss:!!(i.supplier&&n&&!list.some(x=>x.supplier===i.supplier)),isNew:false};});
   flyClose();document.querySelectorAll('.lrow.on').forEach(e=>e.classList.remove('on'));placeCards(fresh,text,'frag');
   if(r.say&&fresh.some(c=>c.oz==='')){invStatus(r.say);aiAsk={text,ids:fresh.map(c=>c.id),at:Date.now()};}
