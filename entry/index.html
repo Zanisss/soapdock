@@ -488,9 +488,10 @@ function addinName(a){
   return a.product_url?`<a href="${esc(a.product_url)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none" onclick="event.stopPropagation()">${esc(a.name)} <span style="color:var(--accent);font-size:12px">↗</span></a>`:esc(a.name);
 }
 function addinRowsHTML(sel,type){
-  return sel.map((s,i)=>{const a=ADDIN.find(x=>x.id===s.id);if(!a)return'';
+  const have=fragOnHand();
+  return sel.map((s,i)=>{const a=ADDIN.find(x=>x.id===s.id);if(!a)return'';const h=have.find(x=>x.addin_id===a.id);
     return `<div class="addin-row">${micaSwatch(a)}
-      <div class="info"><div class="nm">${addinName(a)}</div><div class="meta">${esc(a.supplier||'')}${num(a.cost)?' · '+money(a.cost)+'/oz':''}</div></div>
+      <div class="info"><div class="nm">${addinName(a)}</div><div class="meta">${esc(a.supplier||'')}${num(a.cost)?' · '+money(a.cost)+'/oz':''}</div>${h?`<div class="meta" style="font-size:13px;color:${h.onHand>0?'var(--accent)':'var(--bad)'}">on hand: ${h.onHand} oz${h.left.length>1?' in '+bottleText(h):''}</div>`:''}</div>
       <input class="oz" type="number" inputmode="decimal" step="0.01" placeholder="oz" value="${s.oz}" oninput="setAddinOz('${type}',${i},this.value)">
       <span class="x" onclick="removeAddinRow('${type}',${i})">×</span></div>`;}).join('');
 }
@@ -1037,8 +1038,14 @@ function fragOnHand(){ // newest count per oil, less what batches used since
   FCOUNT.forEach(c=>{const k=countKey(c),p=latest.get(k);if(!p||c.created_at>p.created_at)latest.set(k,c);});
   return [...latest.values()].map(c=>{let used=0;
     if(c.addin_id)BAT.forEach(b=>{if(new Date(b.created_at)>new Date(c.created_at))(b.addins||[]).forEach(a=>{if(a.addin_id===c.addin_id)used+=num(a.oz);});});
-    return{...c,used,onHand:r2(num(c.oz)-used)};});
+    return{...c,used,onHand:r2(num(c.oz)-used),left:bottlesLeft(c,used)};});
 }
+// Ounces in each bottle now. Batches don't say which bottle was poured, so use is taken from the smallest first.
+function bottlesLeft(c,used){
+  const b=(Array.isArray(c.bottles)&&c.bottles.length?c.bottles:[c.oz]).map(x=>num(x)).sort((x,y)=>x-y);let u=used;
+  return b.map(x=>{const t=Math.min(x,u);u-=t;return r2(x-t);}).filter(x=>x>0).sort((x,y)=>y-x);
+}
+const bottleText=c=>c.left.length>1?c.left.length+' bottles: '+c.left.join(' + ')+' oz':'';
 
 // -- voice --
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
@@ -1129,12 +1136,12 @@ function renderInvCards(){
         :`<button type="button" class="addin-add" style="width:100%;margin-top:10px" onclick="invNew('${c.id}')">+ Not listed, add as new</button>`}
       ${c.pick?`<div data-van="${c.pick}">${vanChip(c.pick)}</div>`:''}
       <div class="field" style="margin:16px 0 12px"><label>Ounces in the bottle</label><input id="oz-${c.id}" type="number" inputmode="decimal" step="0.1" min="0" value="${esc(String(c.oz))}" placeholder="oz" oninput="invOz('${c.id}',this.value)" style="font-family:var(--mono);font-size:22px"></div>
-      ${cur?`<div class="dim mono" style="font-size:13px;margin-bottom:12px">Already counted: ${cur.onHand} oz on hand</div>`:''}
+      ${cur?`<div class="dim mono" style="font-size:13px;margin-bottom:12px">Already counted: ${cur.onHand} oz${cur.left.length>1?' in '+bottleText(cur):' in 1 bottle'}</div>`:''}
       <div class="row2">
         <button type="button" class="bigbtn inv-ghost" onclick="invDrop('${c.id}')">Discard</button>
-        <button type="button" class="bigbtn" id="sv-${c.id}" ${ready?'':'disabled'} onclick="invSave('${c.id}',false)">${cur?'Replace count':'Save'}</button>
+        <button type="button" class="bigbtn" id="sv-${c.id}" ${ready?'':'disabled'} onclick="invSave('${c.id}',${!!cur})">${cur?'Add this bottle':'Save'}</button>
       </div>
-      ${cur?`<button type="button" class="bigbtn inv-ghost" style="margin-top:10px;color:var(--accent)" id="ad-${c.id}" ${ready?'':'disabled'} onclick="invSave('${c.id}',true)">Another bottle, add it</button>`:''}
+      ${cur?`<button type="button" class="bigbtn inv-ghost" style="margin-top:10px;font-size:16px" id="ad-${c.id}" ${ready?'':'disabled'} onclick="invSave('${c.id}',false)">Start over: this is the only bottle</button>`:''}
     </div>`;}).join('');
 }
 window.invPick=(id,a)=>{const c=invCard(id);c.pick=a;c.supMiss=false;renderInvCards();vanFill([a]);};
@@ -1151,15 +1158,37 @@ window.invAddNew=async id=>{
 };
 window.invSave=async(id,add)=>{
   const c=invCard(id),a=c&&ADDIN.find(x=>x.id===c.pick);if(!a||c.busy)return;
-  const cur=invCurrent(a.id);const oz=r2(num(c.oz)+(add&&cur?Math.max(0,cur.onHand):0));
+  const cur=invCurrent(a.id);const bottles=(add&&cur?cur.left:[]).concat(num(c.oz)>0?[r2(num(c.oz))]:[]), oz=r2(bottles.reduce((t,x)=>t+x,0));
   c.busy=true;['sv-','ad-'].forEach(p=>{const b=document.getElementById(p+id);if(b)b.disabled=true;});
-  const {data,error}=await sb.from('fragrance_counts').insert({addin_id:a.id,name:a.name,supplier:a.supplier,oz,heard:c.heard}).select().single();
+  const {data,error}=await sb.from('fragrance_counts').insert({addin_id:a.id,name:a.name,supplier:a.supplier,oz,bottles,heard:c.heard}).select().single();
   c.busy=false;if(error){toast('Not saved: '+error.message);renderInvCards();return;}
   FCOUNT.push(data);invCards=invCards.filter(x=>x.id!==id);
-  toast('Saved: '+oz+' oz');renderInvCards();renderInvList();
+  toast('Saved: '+oz+' oz'+(bottles.length>1?' in '+bottles.length+' bottles':''));renderInvCards();renderInvList();
+};
+// -- bottles panel: fix amounts, or pour bottles together --
+let invOpen=null;
+window.invBottles=id=>{invOpen=invOpen===id?null:id;renderInvList();};
+function bottlePanel(c){
+  const b=c.left.length?c.left:[0],many=b.length>1;
+  return `<div id="bp" style="flex-basis:100%;border-top:1px solid var(--line);padding-top:14px">
+    ${many?'<div class="dim" style="font-size:14px;margin-bottom:10px">Tick the bottles you poured together, or fix an amount. Set a bottle to 0 when it is empty.</div>':''}
+    ${b.map((x,i)=>`<div style="display:flex;align-items:center;gap:12px;margin-bottom:10px">${many?`<input type="checkbox" class="bpc" aria-label="Bottle ${i+1}" ${b.length===2?'checked':''} style="width:28px;height:28px;accent-color:var(--accent)">`:''}<span style="flex:1;font-size:16px">Bottle${many?' '+(i+1):''}</span><input class="bpz" type="number" inputmode="decimal" step="0.1" min="0" value="${x}" aria-label="Ounces in bottle ${i+1}" style="width:96px;text-align:right;background:var(--bg);border:1px solid var(--line);color:var(--txt);padding:12px;border-radius:9px;font-family:var(--mono)"><span class="dim">oz</span></div>`).join('')}
+    <div class="${many?'row2':''}" style="margin-top:14px">${many?`<button type="button" class="bigbtn" style="font-size:16px" onclick="invPour('${c.id}',true)">Combine ticked</button>`:''}<button type="button" class="bigbtn inv-ghost" style="font-size:16px" onclick="invPour('${c.id}',false)">Save amounts</button></div></div>`;
+}
+window.invPour=async(id,merge)=>{
+  const c=FCOUNT.find(x=>x.id===id);if(!c||c.busy)return;
+  let b=[...document.querySelectorAll('#bp .bpz')].map(e=>Math.max(0,r2(num(e.value))));
+  if(merge){const on=[...document.querySelectorAll('#bp .bpc')].map(e=>e.checked);
+    if(on.filter(Boolean).length<2){toast('Tick at least two bottles');return;}
+    b=[r2(b.filter((x,i)=>on[i]).reduce((t,x)=>t+x,0)),...b.filter((x,i)=>!on[i])];}
+  b=b.filter(x=>x>0);const oz=r2(b.reduce((t,x)=>t+x,0));
+  c.busy=true;
+  const {data,error}=await sb.from('fragrance_counts').insert({addin_id:c.addin_id,name:c.name,supplier:c.supplier,oz,bottles:b,heard:merge?'combined bottles':'edited amounts'}).select().single();
+  c.busy=false;if(error){toast('Not saved: '+error.message);return;}
+  FCOUNT.push(data);invOpen=null;toast(merge?'Combined: '+oz+' oz total':'Saved: '+oz+' oz');renderInvCards();renderInvList();
 };
 window.invUndo=async id=>{
-  const c=FCOUNT.find(x=>x.id===id);if(!c||!confirm('Remove the last count for '+c.name+'?'))return;
+  const c=FCOUNT.find(x=>x.id===id);if(!c||!confirm('Undo the last change to '+c.name+'?'))return;
   const {error}=await sb.from('fragrance_counts').delete().eq('id',id);
   if(error){toast('Error: '+error.message);return;}
   FCOUNT=FCOUNT.filter(x=>x.id!==id);renderInvCards();renderInvList();
@@ -1171,7 +1200,7 @@ function renderInvList(){
   $('#invCount').textContent=all.length?'· '+all.length:'';
   $('#invSearch').style.display=all.length>6?'block':'none';
   $('#invEmpty').style.display=all.length?'none':'block';
-  $('#invList').innerHTML=list.map(c=>`<div class="hist-card" style="display:flex;align-items:center;gap:12px"><div style="flex:1;min-width:0"><div class="nm">${esc(c.name)}</div><div class="meta">${esc(c.supplier||'no supplier')} · counted ${new Date(c.created_at).toLocaleDateString()}${c.used?' · '+r2(c.used)+' oz used since':''}</div>${c.addin_id?`<div data-van="${c.addin_id}">${vanChip(c.addin_id)}</div>`:''}${pageLink(ADDIN.find(x=>x.id===c.addin_id),'View page')}</div><b class="mono" style="font-size:18px;white-space:nowrap;color:${c.onHand<=rsMax?'var(--warn)':'var(--accent)'}">${c.onHand} oz</b><span onclick="invUndo('${c.id}')" role="button" aria-label="Remove last count" style="color:var(--dim);font-size:22px;padding:6px;cursor:pointer">×</span></div>`).join('');
+  $('#invList').innerHTML=list.map(c=>`<div class="hist-card" style="display:flex;flex-wrap:wrap;align-items:center;gap:12px"><div style="flex:1;min-width:0"><div class="nm">${esc(c.name)}</div><div class="meta">${esc(c.supplier||'no supplier')} · counted ${new Date(c.created_at).toLocaleDateString()}${c.used?' · '+r2(c.used)+' oz used since':''}</div>${bottleText(c)?`<div style="font-size:15px;margin-top:6px">${bottleText(c)}</div>`:''}${c.addin_id?`<div data-van="${c.addin_id}">${vanChip(c.addin_id)}</div>`:''}${pageLink(ADDIN.find(x=>x.id===c.addin_id),'View page')}</div><b class="mono" style="font-size:18px;white-space:nowrap;color:${c.onHand<=rsMax?'var(--warn)':'var(--accent)'}">${c.onHand} oz</b><span onclick="invUndo('${c.id}')" role="button" aria-label="Undo last change" style="color:var(--dim);font-size:22px;padding:6px;cursor:pointer">×</span>${invOpen===c.id?bottlePanel(c):`<button type="button" class="bigbtn inv-ghost" style="flex-basis:100%;font-size:15px;padding:12px" onclick="invBottles('${c.id}')">${c.left.length>1?'Combine or edit bottles':'Edit amount'}</button>`}</div>`).join('');
 }
 $('#invSearch').addEventListener('input',renderInvList);
 

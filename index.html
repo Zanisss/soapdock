@@ -942,7 +942,9 @@ function fragOnHand(){
   FCOUNT.forEach(c=>{const k=c.addin_id||(c.name+'|'+(c.supplier||'')),p=latest.get(k);if(!p||c.created_at>p.created_at)latest.set(k,c);});
   return [...latest.values()].map(c=>{let used=0;
     if(c.addin_id)BAT.forEach(b=>{if(new Date(b.created_at)>new Date(c.created_at))(b.addins||[]).forEach(a=>{if(a.addin_id===c.addin_id)used+=num(a.oz);});});
-    return{...c,used,onHand:Math.round((num(c.oz)-used)*100)/100};}).sort((a,b)=>a.name.localeCompare(b.name));
+    // which bottle was poured isn't recorded, so use is taken from the smallest first (same as the Entry app)
+    let u=used;const left=(Array.isArray(c.bottles)&&c.bottles.length?c.bottles:[c.oz]).map(x=>num(x)).sort((x,y)=>x-y).map(x=>{const t=Math.min(x,u);u-=t;return Math.round((x-t)*100)/100;}).filter(x=>x>0).sort((x,y)=>y-x);
+    return{...c,used,left,onHand:Math.round((num(c.oz)-used)*100)/100};}).sort((a,b)=>a.name.localeCompare(b.name));
 }
 // counts come from the iPad, so pick up new ones whenever On Hand is opened
 document.querySelector('nav button[data-v="ingredients"]').addEventListener('click',async()=>{
@@ -2014,7 +2016,7 @@ function renderIngredients(){
   const frag=fragOnHand();
   if(frag.length){
     const open=!!document.querySelector('#fragGroup .cat-head.open');
-    const rows=frag.map(c=>`<tr><td>${esc(c.name)}</td><td class="dim">${esc(c.supplier||'—')}</td><td class="num dim mono" style="font-size:11px">${new Date(c.created_at).toLocaleDateString()}</td><td class="num">${c.used?c.used.toFixed(1)+' oz':'—'}</td><td class="num"${c.onHand<=0?' style="color:var(--bad)"':''}>${c.onHand.toFixed(1)} oz</td></tr>`).join('');
+    const rows=frag.map(c=>`<tr><td>${esc(c.name)}${c.left.length>1?`<div class="dim mono" style="font-size:11px">${c.left.length} bottles: ${c.left.join(' + ')} oz</div>`:''}</td><td class="dim">${esc(c.supplier||'—')}</td><td class="num dim mono" style="font-size:11px">${new Date(c.created_at).toLocaleDateString()}</td><td class="num">${c.used?c.used.toFixed(1)+' oz':'—'}</td><td class="num"${c.onHand<=0?' style="color:var(--bad)"':''}>${c.onHand.toFixed(1)} oz</td></tr>`).join('');
     html+=`<div class="cat-group" id="fragGroup"><div class="cat-head${open?' open':''}" onclick="toggleCat(this)"><span class="chev">▶</span><span class="catdot" style="background:${CAT_COLOR.fragrance||'var(--warn)'}"></span><span class="nm">Fragrance Oils</span><span class="ct">${frag.length}</span></div>
       <div class="cat-body${open?' open':''}"><table><thead><tr><th>Oil</th><th>Supplier</th><th class="num">Counted</th><th class="num">Used since</th><th class="num">On hand</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
   }
