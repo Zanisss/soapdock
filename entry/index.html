@@ -1333,7 +1333,7 @@ function vanChip(id){
   const a=ADDIN.find(x=>x.id===id);if(!a)return'';const v=vanOf(a),mine=mineOf(a),sup=soapOf(a),own=Object.keys(SOAP_KEYS).filter(k=>mine[k]),s=own.length?{...(sup||{}),...Object.fromEntries(own.map(k=>[k,mine[k]]))}:sup,busy=a.product_url&&!factsDone(a)&&(!vanTried.has(id)||vanTried.busy);
   const G='var(--good)',W='var(--warn)',B='var(--bad)',D='var(--dim)',out=[];
   let k='';const box=(t,c)=>out.push(`<span style="display:inline-block;padding:4px 10px;border-radius:20px;border:1px solid ${c};color:${c};font-size:14px;font-weight:600">${mine[k]?'✎ ':''}${esc(t)}</span>`);
-  if(soapMax(a)===0)box('Supplier lists 0% for soap',B);
+  if(soapMax(a)===0)box('Not recommended for soap',B);
   if(v)box(v.txt,v.has?W:G);else box(busy?'Checking supplier…':'Vanilla not listed',D);
   const nt=x=>/not tested/i.test(x),no=x=>/^none$/i.test(x);
   if(!s){if(!busy)box('Soap test not listed',D);}
