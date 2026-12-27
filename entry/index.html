@@ -598,6 +598,20 @@ document.addEventListener('focusin',e=>{
   if(document.getElementById('micaSheet').classList.contains('show'))return;
   setTimeout(()=>{try{t.scrollIntoView({block:'center',behavior:'smooth'});}catch(_){}}, 300);
 });
+// Number boxes: the first tap highlights the whole value and the first key replaces it.
+// A second tap in the same box places the cursor as usual. The beforeinput step covers
+// iPads that drop the highlight when the finger lifts.
+let numFresh=null;
+const isNum=t=>t&&t.matches&&t.matches('input[type=number]');
+const numSel=t=>{try{t.select();}catch(_){}};
+document.addEventListener('focusin',e=>{const t=e.target;if(!isNum(t))return;
+  numFresh={t,taps:0};numSel(t);setTimeout(()=>{if(numFresh&&numFresh.t===t&&document.activeElement===t)numSel(t);},60);});
+document.addEventListener('click',e=>{const t=e.target;if(!numFresh||numFresh.t!==t)return;
+  if(numFresh.taps++===0)numSel(t);else numFresh=null;});
+document.addEventListener('beforeinput',e=>{if(!numFresh||e.target!==numFresh.t)return;
+  if(/^insert/.test(e.inputType)&&e.target.value!=='')e.target.value='';
+  numFresh=null;});
+document.addEventListener('focusout',()=>{numFresh=null;});
 window.openPicker=t=>{pickType=t;$('#pickTitle').textContent=PICK_TITLES[t];$('#micaSearch').value='';
   pickSupplier=localStorage.getItem('sd_sup_'+t)||'*';
   $('#micaSearch').placeholder=t==='mica'?'Search colors…':'Search scents…';renderPickList();$('#micaSheet').classList.add('show');adjustPickSheet();};
@@ -1189,7 +1203,8 @@ window.invSave=async(id,add)=>{
 };
 // -- bottles panel: fix amounts, or pour bottles together --
 let invOpen=null;
-window.invBottles=id=>{invOpen=invOpen===id?null:id;renderInvList();};
+window.invBottles=id=>{invOpen=invOpen===id?null:id;renderInvList();
+  const z=document.querySelectorAll('#bp .bpz');if(z.length===1)z[0].focus();};
 function bottlePanel(c){
   const b=c.left.length?c.left:[0],many=b.length>1;
   return `<div id="bp" style="flex-basis:100%;border-top:1px solid var(--line);padding-top:14px">
@@ -1199,6 +1214,7 @@ function bottlePanel(c){
 }
 window.invPour=async(id,merge)=>{
   const c=FCOUNT.find(x=>x.id===id);if(!c||c.busy)return;
+  if([...document.querySelectorAll('#bp .bpz')].some(e=>e.value==='')){toast('Enter an amount, or 0 if empty');return;}
   let b=[...document.querySelectorAll('#bp .bpz')].map(e=>Math.max(0,r2(num(e.value))));
   if(merge){const on=[...document.querySelectorAll('#bp .bpc')].map(e=>e.checked);
     if(on.filter(Boolean).length<2){toast('Tick at least two bottles');return;}
