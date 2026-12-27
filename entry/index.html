@@ -1233,13 +1233,13 @@ window.invEmpty=async id=>{ // used up: stays on the list at 0 and shows under R
   if(error){toast('Not saved: '+error.message);return;}
   FCOUNT.push(data);invOpen=null;toast('Marked empty');renderInvCards();renderInvList();
 };
-window.invUndo=async id=>{
-  const c=FCOUNT.find(x=>x.id===id);if(!c)return;
-  const before=FCOUNT.filter(x=>x.id!==id&&countKey(x)===countKey(c)).sort((x,y)=>y.created_at.localeCompare(x.created_at))[0];
-  if(!confirm(before?'Undo the last change to '+c.name+'? It goes back to the '+num(before.oz)+' oz you had saved before.':'Undo this count? '+c.name+' comes off your list, as if you never counted it.'))return;
-  const {error}=await sb.from('fragrance_counts').delete().eq('id',id);
-  if(error){toast('Error: '+error.message);return;}
-  FCOUNT=FCOUNT.filter(x=>x.id!==id);renderInvCards();renderInvList();
+window.invDelete=async id=>{ // wipes every count for this oil; the oil itself stays in the fragrance list
+  const c=FCOUNT.find(x=>x.id===id);if(!c||c.busy)return;
+  if(!confirm('Delete '+c.name+' from your inventory? This wipes its count completely and cannot be undone.'))return;
+  c.busy=true;const q=sb.from('fragrance_counts').delete();
+  const {error}=await (c.addin_id?q.eq('addin_id',c.addin_id):q.in('id',FCOUNT.filter(x=>countKey(x)===countKey(c)).map(x=>x.id)));
+  c.busy=false;if(error){toast('Not deleted: '+error.message);return;}
+  FCOUNT=FCOUNT.filter(x=>countKey(x)!==countKey(c));invOpen=null;toast('Deleted');renderInvCards();renderInvList();
 };
 function renderInvList(){
   const q=($('#invSearch').value||'').toLowerCase().trim();
@@ -1248,7 +1248,7 @@ function renderInvList(){
   $('#invCount').textContent=all.length?'· '+all.length:'';
   $('#invSearch').style.display=all.length>6?'block':'none';
   $('#invEmpty').style.display=all.length?'none':'block';
-  $('#invList').innerHTML=list.map(c=>`<div class="hist-card" style="display:flex;flex-wrap:wrap;align-items:center;gap:12px"><div style="flex:1;min-width:0"><div class="nm">${esc(c.name)}</div><div class="meta">${esc(c.supplier||'no supplier')} · counted ${new Date(c.created_at).toLocaleDateString()}${c.used?' · '+r2(c.used)+' oz used since':''}</div>${bottleText(c)?`<div style="font-size:15px;margin-top:6px">${bottleText(c)}</div>`:''}${c.addin_id?`<div data-van="${c.addin_id}">${vanChip(c.addin_id)}</div>`:''}${pageLink(ADDIN.find(x=>x.id===c.addin_id),'View page')}</div><b class="mono" style="font-size:18px;white-space:nowrap;color:${c.onHand<=rsMax?'var(--warn)':'var(--accent)'}">${c.onHand} oz</b>${invOpen===c.id?bottlePanel(c):`<div style="flex-basis:100%;display:flex;gap:8px"><button type="button" class="bigbtn inv-ghost" style="flex:2;font-size:15px;padding:12px 6px" onclick="invBottles('${c.id}')">${c.left.length>1?'Combine or edit':'Edit amount'}</button>${c.onHand>0?`<button type="button" class="bigbtn inv-ghost" style="flex:1;font-size:15px;padding:12px 6px;color:var(--warn)" onclick="invEmpty('${c.id}')">Empty</button>`:''}<button type="button" class="bigbtn inv-ghost" style="flex:1;font-size:15px;padding:12px 6px;color:var(--dim)" onclick="invUndo('${c.id}')">Undo</button></div>`}</div>`).join('');
+  $('#invList').innerHTML=list.map(c=>`<div class="hist-card" style="display:flex;flex-wrap:wrap;align-items:center;gap:12px"><div style="flex:1;min-width:0"><div class="nm">${esc(c.name)}</div><div class="meta">${esc(c.supplier||'no supplier')} · counted ${new Date(c.created_at).toLocaleDateString()}${c.used?' · '+r2(c.used)+' oz used since':''}</div>${bottleText(c)?`<div style="font-size:15px;margin-top:6px">${bottleText(c)}</div>`:''}${c.addin_id?`<div data-van="${c.addin_id}">${vanChip(c.addin_id)}</div>`:''}${pageLink(ADDIN.find(x=>x.id===c.addin_id),'View page')}</div><b class="mono" style="font-size:18px;white-space:nowrap;color:${c.onHand<=rsMax?'var(--warn)':'var(--accent)'}">${c.onHand} oz</b>${invOpen===c.id?bottlePanel(c):`<div style="flex-basis:100%;display:flex;gap:8px"><button type="button" class="bigbtn inv-ghost" style="flex:2;font-size:15px;padding:12px 6px" onclick="invBottles('${c.id}')">${c.left.length>1?'Combine or edit':'Edit amount'}</button>${c.onHand>0?`<button type="button" class="bigbtn inv-ghost" style="flex:1;font-size:15px;padding:12px 6px;color:var(--warn)" onclick="invEmpty('${c.id}')">Empty</button>`:''}<button type="button" class="bigbtn inv-ghost" style="flex:1;font-size:15px;padding:12px 6px;color:var(--bad)" onclick="invDelete('${c.id}')">Delete</button></div>`}</div>`).join('');
 }
 $('#invSearch').addEventListener('input',renderInvList);
 
