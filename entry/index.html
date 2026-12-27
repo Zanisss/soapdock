@@ -1276,7 +1276,8 @@ function supNames(){return [...new Set(SUP_ALIAS.map(s=>s[0]).concat([...PUR.map
 function saidVendor(text){ // vendors other than those four, which the parser already knows
   const t=speechNorm(text);
   for(const n of supNames().sort((a,b)=>b.length-a.length)){if(n.length<4||SUP_ALIAS.some(s=>s[0]===n))continue;
-    const m=t.match(new RegExp('\\b(?:from |by )?(?:the )?'+speechNorm(n).replace(/[.*+?^${}()|[\]\\]/g,'\\$&').replace(/ /g,' ?')+'(?![a-z])'));
+    const m=t.match(new RegExp('\\b(?:from |by )?(?:the )?'+speechNorm(n).replace(/[.*+?^${}()|[\]\\]/g,'\\$&').replace(/ (?:supply|supplies|company|co|inc|llc)$/,'')
+      .replace(/ /g,' ?').replace('southwest','south ?west')+'(?: (?:supply|supplies|company))?(?![a-z])'));
     if(m)return{supplier:n,rest:(t.slice(0,m.index)+' '+t.slice(m.index+m[0].length)).replace(/\s+/g,' ').trim()};}
   const m=t.match(/ from (?:the )?([a-z][a-z&' ]+)$/); // "7 ounces from Bramble Berry"
   if(m&&!SUP_ALIAS.some(s=>s[1].test(m[1])))return{supplier:titled(m[1].trim()),rest:t.slice(0,m.index)};
