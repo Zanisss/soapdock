@@ -442,6 +442,7 @@ async function loadAll(){
 }
 
 document.querySelectorAll('nav.tabs button').forEach(btn=>btn.onclick=()=>{
+  if(btn.dataset.v==='inv')vanFill(FCOUNT.map(c=>c.addin_id).filter(Boolean));
   document.querySelectorAll('nav.tabs button').forEach(b=>b.classList.remove('active'));
   btn.classList.add('active');
   document.querySelectorAll('.view').forEach(v=>v.classList.remove('show'));
@@ -634,7 +635,7 @@ window.renderPickList=()=>{
   $('#micaCount').textContent=selIds.length?selIds.length+' selected':'';
   $('#micaList').innerHTML=items.length?items.map(m=>{
     const on=selIds.includes(m.id);
-    const meta=pickType==='mica'?'':`<div class="meta dim mono" style="font-size:11px;margin-top:2px">${esc(m.supplier||'')}${num(m.cost)?' · '+money(m.cost)+'/oz':''}</div>`;
+    const meta=pickType==='mica'?'':`<div class="meta dim mono" style="font-size:11px;margin-top:2px">${esc(m.supplier||'')}${num(m.cost)?' · '+money(m.cost)+'/oz':''}${pickType==='fragrance'&&vanOf(m)?' · '+esc(vanOf(m).txt):''}</div>`;
     return `<div class="mrow${on?' on':''}" onclick="togglePickRow('${m.id}')">${pickType==='mica'?micaSwatch(m):''}<div style="min-width:0;flex:1"><div class="nm" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(m.name)}</div>${meta}</div><span class="chk"><span>✓</span></span></div>`;
   }).join(''):'<div class="dim mono" style="padding:18px;font-size:13px">No matches.</div>';
 };
@@ -1075,11 +1076,39 @@ function invTake(text){
   if(!got.length){invStatus('Heard “'+text+'” but no oil name. Try again.',true);return;}
   got.forEach(g=>{const m=matchOils(g.name,g.supplier);
     invCards.push({id:'c'+Math.random().toString(36).slice(2),heard:text,name:g.name,supplier:g.supplier,oz:g.oz==null?'':g.oz,...m});});
-  invStatus('Heard: “'+text+'”');renderInvCards();
+  invStatus('Heard: “'+text+'”');renderInvCards();vanFill(invCards.map(c=>c.pick).filter(Boolean));
   setTimeout(()=>{const c=$('#invCards');if(c.firstElementChild)c.firstElementChild.scrollIntoView({block:'nearest',behavior:'smooth'});},50);
 }
 $('#invGo').onclick=()=>{const t=$('#invText').value.trim();if(!t)return;$('#invText').value='';$('#invText').blur();invTake(t);};
 $('#invText').addEventListener('keydown',e=>{if(e.key==='Enter')$('#invGo').click();});
+
+// -- vanilla content: a % from the supplier's page (saved in addins.specs), or CandleScience's range --
+// The "Vanillin Free" text in Nature's Garden notes is a scraped menu link, not a fact about the oil, so it is ignored.
+const VAN_KEY='Vanilla Content (%)', vanTried=new Set();
+function vanOf(a){
+  if(!a)return null;const v=a.specs&&a.specs[VAN_KEY];
+  if(v!=null&&v!==''&&!isNaN(parseFloat(v)))return{has:parseFloat(v)>0,txt:parseFloat(v)>0?'Vanilla '+parseFloat(v)+'%':'No vanilla (0%)'};
+  const m=(a.notes||'').match(/Vanillin: ?([^|]+)/);if(m){const t=m[1].trim(),has=!/^0%$/.test(t);
+    return{has,txt:has?'Vanilla '+t.replace('More than ','over ').replace(' - ',' to '):'No vanilla (0%)'};}
+  return null;
+}
+function vanChip(id){
+  const a=ADDIN.find(x=>x.id===id);if(!a)return'';const v=vanOf(a);
+  const box=(t,c)=>`<span style="display:inline-block;margin-top:8px;padding:4px 10px;border-radius:20px;border:1px solid ${c};color:${c};font-size:14px;font-weight:600">${esc(t)}</span>`;
+  if(v)return box(v.txt,v.has?'var(--warn)':'var(--good)');
+  return box(vanTried.has(id)&&!vanTried.busy?'Vanilla not listed':a.product_url?'Checking vanilla…':'Vanilla unknown','var(--dim)');
+}
+async function vanFill(ids){
+  const need=[...new Set(ids)].filter(id=>{const a=ADDIN.find(x=>x.id===id);return a&&a.product_url&&!vanOf(a)&&!vanTried.has(id);});
+  if(!need.length)return;need.forEach(id=>vanTried.add(id));vanTried.busy=true;
+  for(let i=0;i<need.length;i+=25){
+    const {data}=await sb.functions.invoke('fragrance-price',{body:{action:'vanilla',addin_ids:need.slice(i,i+25)}});
+    ((data&&data.results)||[]).forEach(r=>{const a=ADDIN.find(x=>x.id===r.addin_id);if(a&&r.vanilla!=null)a.specs={...(a.specs||{}),[VAN_KEY]:String(r.vanilla)};});
+  }
+  vanTried.busy=false;
+  // repaint without disturbing a card she is typing in
+  document.querySelectorAll('[data-van]').forEach(e=>e.innerHTML=vanChip(e.dataset.van));
+}
 
 const invCard=id=>invCards.find(c=>c.id===id);
 function invCurrent(addinId){return fragOnHand().find(x=>x.addin_id===addinId);}
@@ -1096,6 +1125,7 @@ function renderInvCards(){
       ${c.adding?`<div class="field" style="margin-top:14px"><label>Where is it from?</label><select id="ns-${c.id}">${['',...new Set(SUP_ALIAS.map(s=>s[0]).concat(invPool().map(a=>(a.supplier||'').trim()).filter(Boolean)))].map(s=>`<option value="${esc(s)}" ${s===(c.supplier||'')?'selected':''}>${esc(s||'Not sure')}</option>`).join('')}</select></div>
         <button type="button" class="addin-add" style="width:100%" onclick="invAddNew('${c.id}')">Add “${esc(c.name)}” to the oil list</button>`
         :`<button type="button" class="addin-add" style="width:100%;margin-top:10px" onclick="invNew('${c.id}')">+ Not listed, add as new</button>`}
+      ${c.pick?`<div data-van="${c.pick}">${vanChip(c.pick)}</div>`:''}
       <div class="field" style="margin:16px 0 12px"><label>Ounces in the bottle</label><input id="oz-${c.id}" type="number" inputmode="decimal" step="0.1" min="0" value="${esc(String(c.oz))}" placeholder="oz" oninput="invOz('${c.id}',this.value)" style="font-family:var(--mono);font-size:22px"></div>
       ${cur?`<div class="dim mono" style="font-size:13px;margin-bottom:12px">Already counted: ${cur.onHand} oz on hand</div>`:''}
       <div class="row2">
@@ -1105,8 +1135,8 @@ function renderInvCards(){
       ${cur?`<button type="button" class="bigbtn inv-ghost" style="margin-top:10px;color:var(--accent)" id="ad-${c.id}" ${ready?'':'disabled'} onclick="invSave('${c.id}',true)">Another bottle, add it</button>`:''}
     </div>`;}).join('');
 }
-window.invPick=(id,a)=>{const c=invCard(id);c.pick=a;c.supMiss=false;renderInvCards();};
-window.invRename=(id,v)=>{const c=invCard(id);c.name=v.trim();Object.assign(c,matchOils(c.name,c.supplier));renderInvCards();};
+window.invPick=(id,a)=>{const c=invCard(id);c.pick=a;c.supMiss=false;renderInvCards();vanFill([a]);};
+window.invRename=(id,v)=>{const c=invCard(id);c.name=v.trim();Object.assign(c,matchOils(c.name,c.supplier));renderInvCards();if(c.pick)vanFill([c.pick]);};
 window.invOz=(id,v)=>{const c=invCard(id);c.oz=v;const off=!(c.pick&&v!==''&&num(v,-1)>=0);['sv-','ad-'].forEach(p=>{const b=document.getElementById(p+id);if(b)b.disabled=off;});};
 window.invDrop=id=>{invCards=invCards.filter(c=>c.id!==id);renderInvCards();};
 window.invNew=id=>{invCard(id).adding=true;renderInvCards();};
@@ -1139,7 +1169,7 @@ function renderInvList(){
   $('#invCount').textContent=all.length?'· '+all.length:'';
   $('#invSearch').style.display=all.length>6?'block':'none';
   $('#invEmpty').style.display=all.length?'none':'block';
-  $('#invList').innerHTML=list.map(c=>`<div class="hist-card" style="display:flex;align-items:center;gap:12px"><div style="flex:1;min-width:0"><div class="nm">${esc(c.name)}</div><div class="meta">${esc(c.supplier||'no supplier')} · counted ${new Date(c.created_at).toLocaleDateString()}${c.used?' · '+r2(c.used)+' oz used since':''}</div></div><b class="mono" style="font-size:18px;white-space:nowrap;color:${c.onHand<=rsMax?'var(--warn)':'var(--accent)'}">${c.onHand} oz</b><span onclick="invUndo('${c.id}')" role="button" aria-label="Remove last count" style="color:var(--dim);font-size:22px;padding:6px;cursor:pointer">×</span></div>`).join('');
+  $('#invList').innerHTML=list.map(c=>`<div class="hist-card" style="display:flex;align-items:center;gap:12px"><div style="flex:1;min-width:0"><div class="nm">${esc(c.name)}</div><div class="meta">${esc(c.supplier||'no supplier')} · counted ${new Date(c.created_at).toLocaleDateString()}${c.used?' · '+r2(c.used)+' oz used since':''}</div>${c.addin_id?`<div data-van="${c.addin_id}">${vanChip(c.addin_id)}</div>`:''}</div><b class="mono" style="font-size:18px;white-space:nowrap;color:${c.onHand<=rsMax?'var(--warn)':'var(--accent)'}">${c.onHand} oz</b><span onclick="invUndo('${c.id}')" role="button" aria-label="Remove last count" style="color:var(--dim);font-size:22px;padding:6px;cursor:pointer">×</span></div>`).join('');
 }
 $('#invSearch').addEventListener('input',renderInvList);
 
@@ -1157,7 +1187,7 @@ function renderRestock(){
     if(l&&l.ok)price=l.sizes.filter(z=>!z.oz||z.oz<=16).map(z=>`<div style="display:flex;gap:10px;padding:7px 0;font-family:var(--mono);font-size:15px;${z.available===false?'color:var(--dim)':''}"><span style="flex:1">${esc(z.size)}</span><span>${money(z.price)}</span><span class="dim" style="width:82px;text-align:right">${z.per_oz?money(z.per_oz)+'/oz':''}</span><span style="width:84px;white-space:nowrap;text-align:right;color:${z.available===false?'var(--bad)':'var(--good)'}">${z.available===false?'sold out':z.available?'in stock':''}</span></div>`).join('')+
       (l.note?`<div class="warn" style="margin-top:4px">${esc(l.note)}</div>`:'')+(l.sizes.some(z=>z.available===null)?'<div class="dim" style="font-size:13px;margin-top:4px">This site does not list stock by size. Check its page.</div>':'');
     else price=(l?`<div class="warn" style="margin-top:4px">${esc(l.error)}</div>`:'')+(num(a.cost)?`<div class="dim mono" style="font-size:14px;margin-top:4px">last saved price ${money(a.cost)}/oz${a.source_variant?' ('+esc(a.source_variant)+')':''}</div>`:(l?'':'<div class="dim mono" style="font-size:14px;margin-top:4px">no saved price</div>'));
-    return `<div style="border-top:1px solid var(--line);padding:14px 0"><div style="display:flex;gap:12px;align-items:baseline"><div style="flex:1;min-width:0"><div style="font-size:17px;font-weight:600">${esc(c.name)}</div><div class="dim mono" style="font-size:13px;margin-top:2px">${esc(c.supplier||'no supplier')}</div></div><b class="mono" style="color:var(--warn);white-space:nowrap">${c.onHand} oz left</b></div>${price}${url?`<a href="${esc(url)}" target="_blank" rel="noopener" style="display:inline-block;color:var(--accent);padding:10px 0 0;font-size:15px">Open supplier page ↗</a>`:''}</div>`;}).join('')
+    return `<div style="border-top:1px solid var(--line);padding:14px 0"><div style="display:flex;gap:12px;align-items:baseline"><div style="flex:1;min-width:0"><div style="font-size:17px;font-weight:600">${esc(c.name)}</div><div class="dim mono" style="font-size:13px;margin-top:2px">${esc(c.supplier||'no supplier')}</div></div><b class="mono" style="color:var(--warn);white-space:nowrap">${c.onHand} oz left</b></div>${c.addin_id?`<div data-van="${c.addin_id}">${vanChip(c.addin_id)}</div>`:''}${price}${url?`<a href="${esc(url)}" target="_blank" rel="noopener" style="display:inline-block;color:var(--accent);padding:10px 0 0;font-size:15px">Open supplier page ↗</a>`:''}</div>`;}).join('')
     :`<div class="dim" style="font-size:15px">${FCOUNT.length?'Nothing is at or under '+rsMax+' oz.':'Oils show up here once they are counted and run low.'}</div>`;
 }
 $('#rsMax').addEventListener('change',async()=>{
