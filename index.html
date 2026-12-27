@@ -888,7 +888,7 @@ async function fetchAll(table, orderCol, opts){
   return {data:out, error};
 }
 async function loadAll(){
-  const [i,r,b,p,m,a,pl,ph,fc,sc,si]=await Promise.all([
+  const [i,r,b,p,m,a,pl,ph,fc,sc,si,so]=await Promise.all([
     fetchAll('ingredients','name'),
     fetchAll('recipes','name'),
     fetchAll('batches','made_on',{ascending:false}),
@@ -899,9 +899,10 @@ async function loadAll(){
     fetchAll('price_history','changed_on',{ascending:false}),
     fetchAll('fragrance_counts','created_at'),
     fetchAll('stock_counts','created_at'),
-    fetchAll('supply_items','name')
+    fetchAll('supply_items','name'),
+    fetchAll('shipped_orders','shipped_at')
   ]);
-  FCOUNT=(fc&&fc.data)||[];SCOUNT=(sc&&sc.data)||[];SUPPLY=(si&&si.data)||[];
+  FCOUNT=(fc&&fc.data)||[];SCOUNT=(sc&&sc.data)||[];SUPPLY=(si&&si.data)||[];SHIPPED=(so&&so.data)||[];
   restOk=![i,r,b,p,m,a,pl].some(x=>x.error);
   refreshSync();
   ING=i.data||[];REC=r.data||[];BAT=b.data||[];PUR=p.data||[];MOLD=m.data||[];ADDIN=a.data||[];PL=pl.data||[];PH=(ph&&ph.data)||[];
@@ -936,13 +937,13 @@ function ingConsumed(ing){let u=0;BAT.forEach(b=>{const c=b.computed;if(!c)retur
   if(c.lye_ing===ing.id)u+=num(c.lye_g);if(c.water_ing===ing.id)u+=num(c.water_g);});return u;}
 // A count from the iPad beats the purchase math: on hand = newest count, plus purchases and less batch use since it.
 function ingStock(ing){const purchased=ingPurchased(ing),consumed=ingConsumed(ing);
-  const c=stockNow().find(x=>x.item_id===ing.id&&(x.cat==='oils'||x.cat==='adds'));
+  const c=stockNow().find(x=>x.item_id===ing.id&&x.cat!=='mica'&&x.cat!=='ship');
   if(c)return{purchased,consumed,counted:c,onHand:pkgToRecipeUnits(c.onHand,'oz',ing.unit||'g')};
   return{purchased,consumed,onHand:purchased-consumed};}
 
 // ---- COUNTS FROM THE ENTRY APP (oils, additives, micas, packaging) ----
 // amounts are weight ounces, or pieces for packaging. Same math as onHandOf() in the Entry app.
-let SCOUNT=[], SUPPLY=[];
+let SCOUNT=[], SUPPLY=[], SHIPPED=[];
 const DENSITY_DEFAULT=2.5; // g per tsp
 const DENSITIES=[
   ['kaolin',2.5],['bentonite',2.6],['rose clay',2.5],['green clay',2.5],['clay',2.5],
@@ -963,17 +964,18 @@ function gramsPerTsp(name){
 const localDayOf=d=>{d=new Date(d);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');};
 let stockMemo=null;
 function stockNow(){
-  if(stockMemo&&stockMemo.a===SCOUNT&&stockMemo.b===BAT&&stockMemo.c===PUR)return stockMemo.v;
+  if(stockMemo&&stockMemo.d===SHIPPED&&stockMemo.e===SUPPLY&&stockMemo.a===SCOUNT&&stockMemo.b===BAT&&stockMemo.c===PUR)return stockMemo.v;
   const r2=n=>Math.round(n*100)/100,latest=new Map();
-  SCOUNT.forEach(c=>{const k=c.cat+'|'+(c.item_id||c.name),p=latest.get(k);if(!p||c.created_at>p.created_at)latest.set(k,c);});
-  const v=[...latest.values()].map(c=>{let g=0;const id=c.item_id,at=new Date(c.created_at),ing=c.cat==='oils'||c.cat==='adds'?ING.find(i=>i.id===id):null;
+  SCOUNT.forEach(c=>{const k=c.item_id||c.cat+'|'+c.name,p=latest.get(k);if(!p||c.created_at>p.created_at)latest.set(k,c);});
+  const v=[...latest.values()].map(c=>{let g=0;const id=c.item_id,at=new Date(c.created_at),ing=c.cat!=='mica'&&c.cat!=='ship'?ING.find(i=>i.id===id):null;
     if(id&&c.cat!=='ship')BAT.forEach(b=>{if(!(new Date(b.created_at)>at))return;const m=b.computed;
       (b.addins||[]).forEach(a=>{if(c.cat==='mica'&&a.addin_id===id)g+=2.5/4;
         else if(ing&&a.ingredient_id===id)g+=num(a.amt)*({g:1,oz:28.3495,lb:453.592}[a.unit]||(a.unit==='tsp'?gramsPerTsp(ing.name):a.unit==='Tbsp'?gramsPerTsp(ing.name)*3:0));});
       if(ing&&m){(m.oils||[]).forEach(o=>{if(o.ingredient_id===id)g+=num(o.g);});if(m.lye_ing===id)g+=num(m.lye_g);}});
     const add=ing?PUR.filter(p=>p.ingredient_id===id&&p.pkg_unit!=='each'&&new Date(p.created_at)>at&&(p.bought_on||'')>=localDayOf(at)).reduce((t,p)=>t+r2(pkgToRecipeUnits(p.pkg_size,p.pkg_unit,'g')/28.3495),0):0;
-    const used=g/28.3495;return{...c,used,onHand:r2(num(c.qty)+add-used)};}).sort((a,b)=>a.name.localeCompare(b.name));
-  stockMemo={a:SCOUNT,b:BAT,c:PUR,v};return v;
+    const box=c.cat==='ship'&&SUPPLY.find(x=>x.id===id),per=box?num(box.per_order):0; // boxes: one per shipped Etsy/online order
+    const used=per?per*SHIPPED.filter(s=>new Date(s.shipped_at)>at).length:g/28.3495;return{...c,used,onHand:r2(num(c.qty)+add-used)};}).sort((a,b)=>a.name.localeCompare(b.name));
+  stockMemo={d:SHIPPED,e:SUPPLY,a:SCOUNT,b:BAT,c:PUR,v};return v;
 }
 
 // ---- FRAGRANCE ON HAND (counted by voice in the Entry app) ----
@@ -990,7 +992,7 @@ function fragOnHand(){
 }
 // counts come from the iPad, so pick up new ones whenever On Hand is opened
 document.querySelector('nav button[data-v="ingredients"]').addEventListener('click',async()=>{
-  const [r,sc,si]=await Promise.all([fetchAll('fragrance_counts','created_at'),fetchAll('stock_counts','created_at'),fetchAll('supply_items','name')]);
+  const [r,sc,si,so]=await Promise.all([fetchAll('fragrance_counts','created_at'),fetchAll('stock_counts','created_at'),fetchAll('supply_items','name'),fetchAll('shipped_orders','shipped_at')]);if(!so.error)SHIPPED=so.data;
   if(!r.error)FCOUNT=r.data;if(!sc.error)SCOUNT=sc.data;if(!si.error)SUPPLY=si.data;renderIngredients();
 });
 

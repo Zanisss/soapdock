@@ -242,9 +242,21 @@
 
   <div class="view" id="v-inv">
     <div class="wrap">
-      <div id="invHome"><h2 class="sec">Inventory</h2><div id="invTiles"></div></div>
+      <div id="invNow">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin:4px 0 16px"><div style="font-size:24px;font-weight:700">On hand</div><button type="button" class="bigbtn" id="invCount0" style="width:auto;font-size:16px;padding:13px 18px">Count inventory</button></div>
+        <div id="baseBar"></div>
+        <div id="liveLow"></div>
+        <div id="liveCats" style="display:flex;flex-wrap:wrap;gap:10px;margin:20px 0 12px"></div>
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:14px">
+          <select id="liveSort" aria-label="Sort" style="background:var(--panel);border:1px solid var(--line);color:var(--txt);padding:12px;border-radius:10px;font-size:16px"><option value="most">Most first</option><option value="least">Least first</option><option value="name">By name</option></select>
+          <button type="button" class="mica-tag" id="liveEnough" style="font-family:var(--sans)" onclick="liveSet('enough')">Enough for a batch</button>
+        </div>
+        <input id="liveSearch" placeholder="Search…" style="display:none;width:100%;background:var(--panel);border:1px solid var(--line);color:var(--txt);padding:13px;border-radius:10px;margin-bottom:12px">
+        <div id="liveList"></div>
+      </div>
+      <div id="invHome" style="display:none"><button class="back" id="invToLive">‹ On hand</button><div style="font-size:24px;font-weight:700;margin-bottom:4px">Count inventory</div><div class="dim" style="font-size:15px;margin-bottom:8px">Pick what you're counting.</div><div id="invTiles"></div></div>
       <div id="invMain" style="display:none">
-      <button class="back" id="invBack">‹ All inventory</button>
+      <button class="back" id="invBack">‹ Count inventory</button>
       <h2 class="sec" id="invTitle">Fragrance oils</h2>
       <div class="card" style="text-align:center">
         <button type="button" class="inv-mic" id="invMic" aria-label="Tap to talk" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
@@ -268,6 +280,7 @@
       <input id="invSearch" placeholder="Search what you counted…" style="display:none;width:100%;background:var(--panel);border:1px solid var(--line);color:var(--txt);padding:13px;border-radius:10px;margin-bottom:12px">
       <div id="invList"></div>
       <div class="empty" id="invEmpty">Nothing counted yet. Tap the mic and say the first one.</div>
+      <div id="invLook"></div>
       <div id="invTodo"></div>
       </div>
     </div>
@@ -433,7 +446,7 @@ async function fetchAll(table, orderCol, opts){
   return {data:out, error};
 }
 async function loadAll(){
-  const [i,r,b,p,m,a,fc,sc,si,pl,rf]=await Promise.all([
+  const [i,r,b,p,m,a,fc,sc,si,pl,rf,so]=await Promise.all([
     fetchAll('ingredients','name'),
     fetchAll('recipes','name'),
     fetchAll('batches','made_on',{ascending:false}),
@@ -444,15 +457,16 @@ async function loadAll(){
     fetchAll('stock_counts','created_at'),
     fetchAll('supply_items','name'),
     fetchAll('price_list','name'),
-    fetchAll('restock_flags','created_at')
+    fetchAll('restock_flags','created_at'),
+    fetchAll('shipped_orders','shipped_at')
   ]);
   ING=i.data||[];REC=r.data||[];BAT=b.data||[];PUR=p.data||[];MOLD=m.data||[];ADDIN=a.data||[];
-  FCOUNT=(fc.data||[]).concat((sc.data||[]).map(fromStock));SUPPLY=si.data||[];PLIST=pl.data||[];RFLAG=rf.data||[];
-  renderRecipeCards();renderHist();renderRecipeList();renderInvList();if(ADDIN.length)invRestore();
+  FCOUNT=(fc.data||[]).concat((sc.data||[]).map(fromStock));SUPPLY=si.data||[];PLIST=pl.data||[];RFLAG=rf.data||[];SHIPPED=so.data||[];
+  renderRecipeCards();renderHist();renderRecipeList();renderInvList();if(ADDIN.length)invRestore();shipSync();
 }
 
 document.querySelectorAll('nav.tabs button').forEach(btn=>btn.onclick=()=>{
-  if(btn.dataset.v==='inv')invGoCat(null);
+  if(btn.dataset.v==='inv')invLiveView();
   if(btn.dataset.v==='inv')vanFill(FCOUNT.filter(c=>(c.cat||'frag')==='frag').map(c=>c.addin_id).filter(Boolean));
   document.querySelectorAll('nav.tabs button').forEach(b=>b.classList.remove('active'));
   btn.classList.add('active');
@@ -1046,34 +1060,37 @@ function nameScore(q,c){ // 0..1
 // ---- INVENTORY CATEGORIES ----
 // Weighed things are kept in ounces, packaging in pieces. Fragrance counts live in fragrance_counts, the rest in stock_counts.
 const CATS={
-  frag:{t:'Fragrance oils',sub:'Fragrance and essential oils',ic:'🌸',w:'bottle',lim:1,units:['oz'],eg:'“High Tide from CandleScience, six ounces”',say:'Say the name, where it came from, and how many ounces.'},
-  oils:{t:'Oils & butters',sub:'Olive, avocado, shea, tallow, waxes',ic:'🫒',w:'container',lim:16,lu:'lb',units:['lb','oz','g','kg','gal'],def:'lb',eg:'“Olive oil, three pounds”',say:'Say the name and how much, like “olive oil, three pounds”.'},
-  adds:{t:'Additives',sub:'Clays, milk powders, salts, lye',ic:'🥄',w:'container',lim:2,units:['oz','lb','g','kg'],def:'oz',eg:'“Kaolin clay, twelve ounces”',say:'Say the name and how much, like “kaolin clay, twelve ounces”.'},
-  mica:{t:'Micas',sub:'Colorants',ic:'✨',w:'jar',lim:.25,units:['oz','g'],def:'oz',eg:'“Twilight Blue mica, one ounce”',say:'Say the color and how much, like “Twilight Blue, one ounce”.'},
-  ship:{t:'Packaging & shipping',sub:'Boxes, tape, labels, wrap',ic:'📦',w:'item',lim:5,each:true,units:[''],eg:'“Packing tape, six”',say:'Say the item and how many, like “packing tape, six”.'}
+  oils:{g:'Base',t:'Base oils & lye',sub:'Oils, butters, tallow, waxes, lye',ic:'🫒',w:'container',lim:16,lu:'lb',units:['lb','oz','g','kg','gal'],def:'lb',eg:'“Olive oil, three pounds”',say:'Say the name and how much, like “olive oil, three pounds”.'},
+  frag:{g:'Add-ins',t:'Fragrance oils',sub:'Fragrance and essential oils',ic:'🌸',w:'bottle',lim:1,units:['oz'],eg:'“High Tide from CandleScience, six ounces”',say:'Say the name, where it came from, and how many ounces.'},
+  mica:{g:'Add-ins',t:'Micas',sub:'Colorants',ic:'✨',w:'jar',lim:.25,units:['oz','g'],def:'oz',eg:'“Twilight Blue mica, one ounce”',say:'Say the color and how much, like “Twilight Blue, one ounce”.'},
+  adds:{g:'Add-ins',t:'Clays, salts & extras',sub:'Clays, salts, milk powders, oats, honey, walnut',ic:'🥄',w:'container',lim:2,units:['oz','lb','g','kg'],def:'oz',eg:'“Kaolin clay, twelve ounces”',say:'Say the name and how much, like “kaolin clay, twelve ounces”.'},
+  help:{g:'Additives',t:'Additives',sub:'Titanium dioxide, sodium lactate, stabilizers',ic:'🧪',w:'container',lim:2,units:['oz','lb','g','kg'],def:'oz',eg:'“Titanium dioxide, eight ounces”',say:'Say the name and how much, like “titanium dioxide, eight ounces”.'},
+  ship:{g:'Packaging & shipping',t:'Packaging & shipping',sub:'Boxes, tape, labels, wrap',ic:'📦',w:'item',lim:5,each:true,units:[''],eg:'“Small boxes, fifty”, or just “packing tape”',say:'Say the item and how many. For tape or filler, just say the name.'}
 };
+const isIng=cat=>cat==='oils'||cat==='adds'||cat==='help'; // counted from the ingredients list
+function ingCat(i){return !i?null:i.category==='oil'||i.category==='wax'||i.category==='lye'?'oils':i.category==='additive'?(i.inv_group==='additive'?'help':'adds'):null;}
 const UO={'':1,oz:1,lb:16,g:1/28.3495,kg:1000/28.3495,gal:3785.41*OIL_D/28.3495};
 const LIM={};Object.keys(CATS).forEach(k=>LIM[k]=CATS[k].lim);
 let invCat=null, SUPPLY=[], PLIST=[];
 const cc=()=>CATS[invCat]||CATS.frag;
 const MICA_G=2.5/4; // a batch logs ¼ tsp of each mica
 function poolOf(cat){
-  if(cat==='oils')return ING.filter(i=>i.category==='oil'||i.category==='wax');
-  if(cat==='adds')return ING.filter(i=>i.category==='additive'||i.category==='lye');
+  if(isIng(cat))return ING.filter(i=>ingCat(i)===cat);
   if(cat==='mica')return ADDIN.filter(a=>a.type==='mica');
-  if(cat==='ship')return SUPPLY;
+  if(cat==='ship')return SUPPLY.filter(a=>a.track!=='look');
   return ADDIN.filter(a=>a.type==='fragrance'||a.type==='eo');
 }
 const invPool=()=>poolOf('frag');
 const itemOf=(id,cat)=>poolOf(cat||'frag').find(x=>x.id===id);
-const fromStock=r=>({id:r.id,cat:r.cat,addin_id:r.item_id,name:r.name,supplier:r.supplier,oz:r.qty,bottles:r.containers,heard:r.heard,created_at:r.created_at});
+const fromStock=r=>({id:r.id,cat:(isIng(r.cat)&&ingCat(ingById(r.item_id)))||r.cat, // follows the ingredient if its bucket changes
+  addin_id:r.item_id,name:r.name,supplier:r.supplier,oz:r.qty,bottles:r.containers,heard:r.heard,created_at:r.created_at});
 async function cntInsert(o){
   if(o.cat==='frag'){const {cat,...rec}=o;return sb.from('fragrance_counts').insert(rec).select().single();}
   const r=await sb.from('stock_counts').insert({cat:o.cat,item_id:o.addin_id,name:o.name,supplier:o.supplier||null,qty:o.oz,containers:o.bottles,heard:o.heard}).select().single();
   return r.error?r:{data:fromStock(r.data),error:null};
 }
 // how an amount reads: pounds once there is a pound of it, pieces for packaging
-function unitFor(cat,oz){return cat==='ship'?'':(cat==='oils'||cat==='adds')&&oz>=16?'lb':'oz';}
+function unitFor(cat,oz){return cat==='ship'?'':isIng(cat)&&oz>=16?'lb':'oz';}
 function amt(cat,oz,u){u=u==null?unitFor(cat,oz):u;return r2(oz/UO[u])+(u?' '+u:'');}
 
 // "Packing tape 6", "6 rolls of packing tape", "8 by 6 by 4 boxes 25"
@@ -1103,7 +1120,7 @@ function smallScore(q,name){ // short in-house lists: a partial name is enough (
 }
 function matchOils(name,supplier,cat){
   cat=cat||invCat||'frag';let q=invKey(name);const used=invUsedIds();
-  if(cat==='adds')q=q.replace(/^(?:lye|caustic soda)$/,'sodium hydroxide');
+  if(cat==='oils')q=q.replace(/^(?:lye|caustic soda)$/,'sodium hydroxide');
   if(cat==='mica')q=q.replace(/\bmicas?\b/g,'').replace(/\s+/g,' ').trim()||q;
   const all=poolOf(cat).map(a=>{let s=cat==='frag'?nameScore(q,invKey(a.name)):smallScore(q,cat==='mica'?a.name.replace(/\bmica\b/ig,''):a.name);
     if(cat==='ship'&&digits(q)!==digits(invKey(a.name)))s=Math.min(s,.65); // 8x6x4 is not 8x6x6
@@ -1125,7 +1142,9 @@ function matchOils(name,supplier,cat){
 function countKey(c){return (c.cat||'frag')+'|'+(c.addin_id||(c.name+'|'+(c.supplier||'')));}
 const localDay=d=>{d=new Date(d);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');};
 function usedSince(c){ // ounces used by batches logged after the count
-  const id=c.addin_id,cat=c.cat||'frag';if(!id||cat==='ship')return 0;let g=0,oz=0;const ing=cat==='oils'||cat==='adds'?ingById(id):null;
+  const id=c.addin_id,cat=c.cat||'frag';if(!id)return 0;
+  if(cat==='ship'){const it=itemOf(id,'ship'),per=it?num(it.per_order):0,at=new Date(c.created_at);return per?per*SHIPPED.filter(s=>new Date(s.shipped_at)>at).length:0;}
+  let g=0,oz=0;const ing=isIng(cat)?ingById(id):null;
   BAT.forEach(b=>{if(!(new Date(b.created_at)>new Date(c.created_at)))return;
     (b.addins||[]).forEach(a=>{
       if(cat==='frag'&&a.addin_id===id)oz+=num(a.oz);
@@ -1135,7 +1154,7 @@ function usedSince(c){ // ounces used by batches logged after the count
   return oz+g/28.3495;
 }
 function boughtSince(c){ // purchases logged on the desktop after the count arrive as new containers
-  if(c.cat!=='oils'&&c.cat!=='adds')return[];
+  if(!isIng(c.cat))return[];
   return PUR.filter(p=>p.ingredient_id===c.addin_id&&p.pkg_unit!=='each'&&new Date(p.created_at)>new Date(c.created_at)&&(p.bought_on||'')>=localDay(c.created_at))
     .map(p=>r2(pkgToRecipeUnits(p.pkg_size,p.pkg_unit,'g')/28.3495)).filter(x=>x>0);
 }
@@ -1158,7 +1177,7 @@ const isLow=c=>c.onHand<=limitOf(c);
 // Held off the restock list: "later" for a month, "stopped" (removed) until she brings it back.
 // Either one ends by itself once she restocks, meaning a newer count above the limit.
 let RFLAG=[];
-function flagOf(c){const f=RFLAG.find(x=>x.cat===(c.cat||'frag')&&x.item_id===c.addin_id);if(!f)return null;
+function flagOf(c){const f=RFLAG.find(x=>x.item_id===c.addin_id);if(!f)return null;
   if(f.state==='later'&&!(new Date(f.until)>new Date()))return null;
   const k=countKey(c),lim=limitOf(c),at=new Date(f.created_at);
   return FCOUNT.some(x=>countKey(x)===k&&new Date(x.created_at)>at&&num(x.oz)>lim)?null:f;}
@@ -1197,13 +1216,15 @@ $('#invMic').onclick=()=>{
 };
 const newCardId=()=>'c'+Math.random().toString(36).slice(2);
 function invTake(text){
-  const cat=invCat||'frag',K=CATS[cat],got=K.each?parseSupply(text):parseSpeech(text);
+  const cat=invCat||'frag',K=CATS[cat];let got=K.each?parseSupply(text):parseSpeech(text);
+  if(cat==='ship'&&got.length){const e=lookItems().find(a=>smallScore(invKey(got[0].name),a.name)>=.8);
+    if(e){invStatus(e.name+' is an eyeball item. Tap Running low next to it when it gets low.');const h=$('#invLook');if(h.firstElementChild)h.firstElementChild.scrollIntoView({block:'center',behavior:'smooth'});return;}}
   if(!got.length){invStatus('Heard “'+text+'” but no name. Try again.',true);return;}
   got.forEach(g=>{
     if(cat!=='frag'){g.supplier=null;g.name=g.name.replace(/\s+from\s+.+$/,'');}
     let unit=g.unit||K.def||K.units[0],a=g.amt;
     if(a!=null&&!K.units.includes(unit)){a=r2(a*UO[unit]);unit='oz';}
-    invCards.push({id:newCardId(),cat,heard:text,name:g.name,supplier:g.supplier,oz:a==null?'':a,unit,...matchOils(g.name,g.supplier,cat)});});
+    invCards.push({id:newCardId(),cat,heard:text,name:g.name,supplier:g.supplier,oz:a==null?'':a,unit,...matchOils(g.name,g.supplier,cat)});shipGuess(invCards[invCards.length-1]);});
   invStatus('Heard: “'+text+'”');renderInvCards();vanFill(invCards.filter(c=>c.cat==='frag').map(c=>c.pick).filter(Boolean));
   setTimeout(()=>{const c=$('#invCards');if(c.firstElementChild)c.firstElementChild.scrollIntoView({block:'nearest',behavior:'smooth'});},50);
 }
@@ -1263,21 +1284,109 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)invKeep();}
 const invCard=id=>invCards.find(c=>c.id===id);
 function invCurrent(id,cat){return onHandOf(cat||'frag').find(x=>x.addin_id===id);}
 const cardBase=c=>r2(num(c.oz)*UO[c.unit||'']); // what she typed, in ounces (or pieces)
-const cardReady=c=>(c.pick||(c.isNew&&c.name))&&c.oz!==''&&num(c.oz,-1)>=0;
+const cardReady=c=>(c.pick||(c.isNew&&c.name))&&((c.isNew&&c.look)||(c.oz!==''&&num(c.oz,-1)>=0));
+// new packaging: tape and filler are eyeballed unless she gave a number; the first box is taken off per order
+function shipGuess(c){if(c.cat!=='ship'||!c.isNew||c.look!=null)return c;
+  c.look=c.oz===''&&/tape|fill|crinkle|tissue|bubble|wrap|paper|peanut|twine|ribbon|foam/i.test(c.name);
+  c.per=/box|mailer/i.test(c.name)&&!SUPPLY.some(a=>num(a.per_order)>0);return c;}
 const titled=n=>n.replace(/(^|[\s&-])([a-z])/g,(m,p,l)=>p+l.toUpperCase());
 
 // -- category cards --
 function renderInvHome(){
-  $('#invTiles').innerHTML=Object.keys(CATS).map(k=>{const K=CATS[k],h=onHandOf(k),low=h.filter(needsRestock).length;
-    return `<div class="pickcard" role="button" onclick="invGoCat('${k}')"><div style="display:flex;align-items:center;gap:16px;min-width:0"><span style="font-size:30px" aria-hidden="true">${K.ic}</span><div style="min-width:0"><div class="nm">${esc(K.t)}</div><div class="meta" style="font-size:13px">${esc(K.sub)}</div><div style="font-size:15px;margin-top:6px">${h.length?h.length+' counted':'<span class="dim">Nothing counted yet</span>'}${low?` · <span style="color:var(--warn);font-weight:600">${low} to restock</span>`:''}</div></div></div><div class="arr">›</div></div>`;}).join('');
+  let g='';
+  $('#invTiles').innerHTML=Object.keys(CATS).map(k=>{const K=CATS[k],n=onHandOf(k).length+(k==='ship'?lookItems().length:0),low=lowCount(k),head=K.g!==g?`<h2 class="sec" style="margin:${g?22:8}px 0 12px">${K.g===K.t?'&nbsp;':esc(K.g)}</h2>`:'';g=K.g;
+    return head+`<div class="pickcard" role="button" onclick="invGoCat('${k}')"><div style="display:flex;align-items:center;gap:16px;min-width:0"><span style="font-size:30px" aria-hidden="true">${K.ic}</span><div style="min-width:0"><div class="nm">${esc(K.t)}</div><div class="dim" style="font-size:15px;margin-top:3px">${esc(K.sub)}</div><div style="font-size:15px;margin-top:6px">${n?n+(k==='ship'?' on the list':' counted'):'<span class="dim">Nothing counted yet</span>'}${low?` · <span style="color:var(--warn);font-weight:600">${low} to restock</span>`:''}</div></div></div><div class="arr">›</div></div>`;}).join('');
 }
 window.invGoCat=k=>{
   if(invListening)invFinish();
-  invCat=k;invOpen=null;$('#invHome').style.display=k?'none':'block';$('#invMain').style.display=k?'block':'none';
+  invCat=k;invOpen=null;invShow(k||'home');
   if(k){const K=CATS[k];$('#invTitle').textContent=K.t;$('#invSearch').value='';invStatus('Try '+K.eg);$('#rsStatus').textContent='';}
   renderInvCards();renderInvList();window.scrollTo(0,0);
 };
 $('#invBack').onclick=()=>invGoCat(null);
+$('#invCount0').onclick=()=>invGoCat(null);
+$('#invToLive').onclick=()=>invLiveView();
+
+// -- live view: what's on hand, opened first. Counting sits behind the button --
+const BATCH_OZ=4; // fragrance in one batch
+const LIVE_CATS=[['frag','Fragrances'],['mica','Micas'],['adds','Clays, salts & extras'],['help','Additives']];
+let liveCat='frag',liveSort='most',liveEnough=false,liveQ='',baseRec=null,baseOpen=false;
+function invShow(v){ // 'live' | 'home' (count) | category
+  const cat=CATS[v]?v:null;
+  $("#invNow").style.display=v==='live'?'block':'none';$('#invHome').style.display=v==='home'?'block':'none';$('#invMain').style.display=cat?'block':'none';
+}
+window.invLiveView=()=>{if(invListening)invFinish();invCat=null;invOpen=null;baseRec=null;baseOpen=false;invShow('live');renderInvCards();renderLive();window.scrollTo(0,0);shipSync();};
+// base check: how many batches of a recipe the counted base ingredients cover
+function baseCheck(rec){
+  const mold=MOLD.find(m=>m.id===rec.default_mold_id)||MOLD[0],f=computeFormula(rec,mold,[]),have=new Map(onHandOf('oils').map(c=>[c.addin_id,c.onHand]));
+  const need=new Map();f.oilLines.forEach(o=>{const p=need.get(o.ingredient_id)||{id:o.ingredient_id,name:o.name,oz:0};p.oz+=num(o.g)/28.3495;need.set(o.ingredient_id,p);});
+  const lyeName=f.lyeType==='KOH'?'Potassium Hydroxide (KOH)':'Sodium Hydroxide (NaOH)',lye=ingByName(lyeName);
+  need.set('lye',{id:lye&&lye.id,name:lye?lye.name:lyeName,oz:f.lyeG/28.3495});
+  const lines=[...need.values()].filter(l=>l.oz>0).map(l=>{const h=have.has(l.id)?Math.max(0,have.get(l.id)):null;return{...l,have:h,n:h==null?null:Math.floor(h/l.oz+1e-6)};});
+  const unk=lines.filter(l=>l.have==null),short=lines.filter(l=>l.n===0);
+  return{mold,lines,unk,short,n:unk.length||!lines.length?null:Math.min(...lines.map(l=>l.n))};
+}
+function theBest(){return REC.find(r=>/^the best$/i.test((r.name||'').trim()))||REC[0];}
+function renderBase(){
+  const rec=REC.find(r=>r.id===baseRec)||theBest();if(!rec||!MOLD.length){$('#baseBar').innerHTML='';return;}
+  const b=baseCheck(rec),names=l=>l.slice(0,3).map(x=>esc(x.name)).join(', ')+(l.length>3?` and ${l.length-3} more`:'');
+  const st=b.short.length?['var(--bad)','Short on '+names(b.short)]:b.unk.length?['var(--warn)',b.unk.length===b.lines.length?'Base ingredients not counted yet':'Not counted yet: '+names(b.unk)]:['var(--good)',`Base ready for ${b.n} batch${b.n===1?'':'es'}`];
+  $('#baseBar').innerHTML=`<div class="card" style="border-color:${st[0]};padding:0;overflow:hidden">
+    <button type="button" onclick="baseToggle()" aria-expanded="${baseOpen}" style="width:100%;display:flex;align-items:center;gap:14px;background:none;border:none;color:var(--txt);text-align:left;padding:16px 18px;cursor:pointer;font-family:var(--sans)"><span style="flex:0 0 auto;width:14px;height:14px;border-radius:50%;background:${st[0]}"></span><span style="flex:1;min-width:0"><span style="display:block;font-size:18px;font-weight:600">${st[1]}</span><span class="dim" style="display:block;font-size:14px;margin-top:3px">${esc(rec.name)} recipe${b.short.length&&b.unk.length?` · ${b.unk.length} not counted`:''}</span></span><span style="color:var(--accent);font-size:22px;transform:rotate(${baseOpen?90:0}deg)">›</span></button>
+    ${baseOpen?`<div style="padding:0 18px 18px"><div class="field" style="margin-bottom:10px"><label>Check a different recipe</label><select onchange="basePick(this.value)">${REC.map(r=>`<option value="${r.id}" ${r.id===rec.id?'selected':''}>${esc(r.name)}</option>`).join('')}</select></div>
+      ${b.lines.map(l=>`<div style="display:flex;align-items:center;gap:12px;border-top:1px solid var(--line);padding:11px 0"><span style="color:${l.n==null?'var(--warn)':l.n?'var(--good)':'var(--bad)'};font-size:18px;width:20px;text-align:center">${l.n==null?'?':l.n?'✓':'✗'}</span><span style="flex:1;min-width:0;font-size:16px">${esc(l.name)}</span><span style="text-align:right;font-size:14px"><span class="mono">needs ${amt('oils',l.oz)}</span><br><span class="${l.n===0?'':'dim'}" ${l.n===0?'style="color:var(--bad)"':''}>${l.n==null?'not counted':'have '+amt('oils',l.have)}</span></span></div>`).join('')}
+      <div class="dim" style="font-size:14px;margin-top:8px">One batch in ${esc(b.mold.name)}.</div>
+      ${b.unk.length?`<button type="button" class="bigbtn inv-ghost" style="margin-top:12px;font-size:16px" onclick="invGoCat('oils')">Count base ingredients</button>`:''}</div>`:''}</div>`;
+}
+window.baseToggle=()=>{baseOpen=!baseOpen;renderBase();};
+window.basePick=id=>{baseRec=id;renderBase();};
+window.liveSet=(k,v)=>{if(k==='cat'){liveCat=v;liveEnough=false;}if(k==='sort')liveSort=v;if(k==='enough')liveEnough=!liveEnough;renderLive();if(k==='cat'&&v==='frag')vanFill(onHandOf('frag').map(c=>c.addin_id).filter(Boolean));};
+function renderLive(){
+  renderBase();
+  const low=Object.keys(CATS).map(k=>[k,lowCount(k)]).filter(x=>x[1]);
+  $('#liveLow').innerHTML=low.length?`<div class="card" style="padding:14px 18px"><div style="font-size:16px;font-weight:600;color:var(--warn);margin-bottom:10px">To restock</div><div style="display:flex;flex-wrap:wrap;gap:10px">${low.map(([k,n])=>`<button type="button" class="mica-tag" style="font-family:var(--sans)" onclick="invGoCat('${k}')">${esc(CATS[k].t)} · ${n}</button>`).join('')}</div></div>`:'';
+  $('#liveCats').innerHTML=LIVE_CATS.map(([k,t])=>`<button type="button" class="mica-tag${k===liveCat?' on':''}" style="font-family:var(--sans)" aria-pressed="${k===liveCat}" onclick="liveSet('cat','${k}')">${t}</button>`).join('');
+  const frag=liveCat==='frag',eb=$('#liveEnough');eb.style.display=frag?'':'none';eb.classList.toggle('on',liveEnough);eb.setAttribute('aria-pressed',liveEnough);
+  const all=onHandOf(liveCat),q=liveQ.toLowerCase().trim();
+  const list=all.filter(c=>(!q||(c.name+' '+(c.supplier||'')).toLowerCase().includes(q))&&(!frag||!liveEnough||c.onHand>=BATCH_OZ))
+    .sort((a,b)=>(liveSort==='name'?0:liveSort==='least'?a.onHand-b.onHand:b.onHand-a.onHand)||a.name.localeCompare(b.name));
+  $('#liveSearch').style.display=all.length>6?'block':'none';
+  $('#liveList').innerHTML=list.length?list.map(c=>{const ok=frag&&c.onHand>=BATCH_OZ,out=c.onHand<=0;
+    return `<div class="hist-card" style="display:flex;align-items:center;gap:14px"><div style="flex:1;min-width:0"><div class="nm">${esc(c.name)}</div>${frag||liveCat==='mica'?`<div class="meta">${esc(c.supplier||'no supplier')}</div>`:''}${bottleText(c)?`<div style="font-size:15px;margin-top:5px">${bottleText(c)}</div>`:''}${frag&&c.addin_id?`<div data-van="${c.addin_id}">${vanChip(c.addin_id)}</div>`:''}</div><div style="text-align:right"><b class="mono" style="font-size:20px;white-space:nowrap;color:${out?'var(--bad)':'var(--txt)'}">${out?'Out':amt(c.cat,c.onHand)}</b>${frag&&!out?`<div style="font-size:14px;margin-top:4px;color:${ok?'var(--good)':'var(--dim)'}">${ok?'✓ enough for '+(c.onHand>=2*BATCH_OZ?Math.floor(c.onHand/BATCH_OZ)+' batches':'a batch'):'less than a batch'}</div>`:''}</div></div>`;}).join('')
+    :`<div class="empty" style="font-family:var(--sans);font-size:16px">${!all.length?'Nothing counted here yet. Tap Count inventory to start.':liveEnough&&!q?'Nothing has '+BATCH_OZ+' oz or more right now.':'No matches.'}</div>`;
+}
+$('#liveSearch').addEventListener('input',()=>{liveQ=$('#liveSearch').value;renderLive();});
+$('#liveSort').addEventListener('change',()=>liveSet('sort',$('#liveSort').value));
+
+// -- eyeball items: tape, filler. No number, just a tap when it looks low --
+const lookItems=()=>SUPPLY.filter(a=>a.track==='look');
+function lowCount(k){return onHandOf(k).filter(needsRestock).length+(k==='ship'?lookItems().filter(a=>a.low_since).length:0);}
+window.lookLow=async(id,on)=>{
+  const a=SUPPLY.find(x=>x.id===id);if(!a)return;const at=on?new Date().toISOString():null;
+  const {error}=await sb.from('supply_items').update({low_since:at}).eq('id',id);
+  if(error){toast('Not saved: '+error.message);return;}
+  a.low_since=at;toast(on?'On the restock list':'Off the restock list');renderInvList();
+};
+window.lookDelete=async id=>{
+  const a=SUPPLY.find(x=>x.id===id);if(!a||!confirm('Delete '+a.name+' from your packaging list?'))return;
+  const {error}=await sb.from('supply_items').delete().eq('id',id);if(error){toast('Not deleted: '+error.message);return;}
+  SUPPLY=SUPPLY.filter(x=>x.id!==id);toast('Deleted');renderInvList();
+};
+function lookHTML(){
+  const L=lookItems().sort((a,b)=>a.name.localeCompare(b.name));if(!L.length)return'';
+  return `<h2 class="sec" style="margin-top:24px">Eyeball items · ${L.length}</h2>`+L.map(a=>`<div class="hist-card" style="display:flex;flex-wrap:wrap;align-items:center;gap:10px"><div style="flex:1;min-width:140px"><div class="nm">${esc(a.name)}</div><div class="meta" style="font-family:var(--sans);font-size:14px">${a.low_since?'Running low':'Plenty'}</div></div><button type="button" class="bigbtn inv-ghost" style="width:auto;font-size:15px;padding:12px 16px;color:${a.low_since?'var(--good)':'var(--warn)'}" onclick="lookLow('${a.id}',${!a.low_since})">${a.low_since?'Got more':'Running low'}</button><button type="button" class="bigbtn inv-ghost" style="width:auto;font-size:15px;padding:12px 16px;color:var(--bad)" onclick="lookDelete('${a.id}')">Delete</button></div>`).join('');
+}
+// boxes: Etsy and online orders shipped since the count each use one. Booth sales are not in this list.
+let SHIPPED=[],shipAt=0;
+async function shipSync(){
+  if(Date.now()-shipAt<120000)return;
+  const ids=new Set(SUPPLY.filter(a=>num(a.per_order)>0).map(a=>a.id));if(!ids.size)return;
+  const from=onHandOf('ship').filter(c=>ids.has(c.addin_id)).map(c=>c.created_at).sort()[0];if(!from)return;shipAt=Date.now();
+  const r=await sb.functions.invoke('orders-shipped',{body:{since:from}});
+  if(r.error||!r.data||r.data.error)return; // keeps the last saved list
+  const s=await fetchAll('shipped_orders','shipped_at');if(!s.error){SHIPPED=s.data;renderInvList();}
+}
+
 
 // -- cards --
 function renderInvCards(){
@@ -1298,7 +1407,8 @@ function renderInvCards(){
       ${hint?`<div class="warn" style="margin:0 0 10px">${hint}</div>`:''}
       <div class="inv-opts">${opts}</div>${add}
       ${frag&&c.pick?`<div data-van="${c.pick}">${vanChip(c.pick)}</div>`:''}
-      <div class="field" style="margin:16px 0 12px"><label>${lbl}</label><div style="display:flex;gap:10px"><input id="oz-${c.id}" type="number" inputmode="decimal" step="any" min="0" value="${esc(String(c.oz))}" placeholder="${ship?'0':c.unit}" oninput="invOz('${c.id}',this.value)" style="flex:1;min-width:0;font-family:var(--mono);font-size:22px">${unit}</div></div>
+      ${ship&&c.isNew?`<div style="display:flex;gap:10px;margin-top:14px"><button type="button" class="mica-tag${c.look?'':' on'}" style="flex:1;font-family:var(--sans)" onclick="invHow('${c.id}',false)">Count them</button><button type="button" class="mica-tag${c.look?' on':''}" style="flex:1;font-family:var(--sans)" onclick="invHow('${c.id}',true)">Just eyeball it</button></div>${c.look?'<div class="dim" style="font-size:15px;margin:12px 0">No number to keep. Tap Running low when it looks low, and it goes on the restock list.</div>':`<label style="display:flex;align-items:center;gap:12px;font-size:16px;margin-top:16px"><input type="checkbox" ${c.per?'checked':''} onchange="invPer('${c.id}',this.checked)" style="width:26px;height:26px;accent-color:var(--accent)">Take one off for every shipped order</label>`}`:''}
+      <div class="field" style="margin:16px 0 12px;${c.isNew&&c.look?'display:none':''}"><label>${lbl}</label><div style="display:flex;gap:10px"><input id="oz-${c.id}" type="number" inputmode="decimal" step="any" min="0" value="${esc(String(c.oz))}" placeholder="${ship?'0':c.unit}" oninput="invOz('${c.id}',this.value)" style="flex:1;min-width:0;font-family:var(--mono);font-size:22px">${unit}</div></div>
       ${cur?`<div class="dim mono" style="font-size:13px;margin-bottom:12px">Already counted: ${amt(c.cat,cur.onHand)}${ship?'':cur.left.length>1?' in '+bottleText(cur):' in 1 '+K.w}</div>`:''}
       <div class="row2">
         <button type="button" class="bigbtn inv-ghost" onclick="invDrop('${c.id}')">Discard</button>
@@ -1309,30 +1419,34 @@ function renderInvCards(){
 }
 window.invPick=(id,a)=>{const c=invCard(id);c.pick=a;c.supMiss=false;renderInvCards();if(c.cat==='frag')vanFill([a]);};
 window.invRename=(id,v)=>{const c=invCard(id),was=c.isNew;c.name=v.trim();const m=matchOils(c.name,c.supplier,c.cat);
-  if(was&&!m.pick)m.isNew=true;Object.assign(c,m);if(c.isNew)c.pick=null;renderInvCards();if(c.pick&&c.cat==='frag')vanFill([c.pick]);};
+  if(was&&!m.pick)m.isNew=true;Object.assign(c,m);shipGuess(c);if(c.isNew)c.pick=null;renderInvCards();if(c.pick&&c.cat==='frag')vanFill([c.pick]);};
 function cardBtns(c){['sv-','ad-'].forEach(p=>{const b=document.getElementById(p+c.id);if(b)b.disabled=!cardReady(c);});}
 window.invOz=(id,v)=>{const c=invCard(id);c.oz=v;cardBtns(c);};
 window.invUnit=(id,u)=>{invCard(id).unit=u;invKeep();};
 window.invDrop=id=>{invCards=invCards.filter(c=>c.id!==id);renderInvCards();};
-window.invNew=(id,on)=>{const c=invCard(id);if(c.cat==='frag')c.adding=on;else{c.isNew=on;c.pick=null;}renderInvCards();};
+window.invNew=(id,on)=>{const c=invCard(id);if(c.cat==='frag')c.adding=on;else{c.isNew=on;c.pick=null;shipGuess(c);}renderInvCards();};
+window.invHow=(id,look)=>{invCard(id).look=look;renderInvCards();};
+window.invPer=(id,on)=>{invCard(id).per=on;invKeep();};
 window.invAddNew=async id=>{ // fragrance: goes on the oil list with its supplier
   const c=invCard(id);if(c.busy||!c.name)return;c.busy=true;
   const {data,error}=await sb.from('addins').insert({type:'fragrance',name:titled(c.name),supplier:document.getElementById('ns-'+id).value||null,cost:0}).select().single();
   c.busy=false;if(error){toast('Error: '+error.message);return;}
   ADDIN.push(data);c.list=[data,...c.list].slice(0,6);c.pick=data.id;c.adding=false;c.supMiss=false;toast('Added to the oil list');renderInvCards();
 };
-async function makeItem(cat,name){ // new additive, mica or packaging item
-  const q=cat==='adds'?sb.from('ingredients').insert({name,category:'additive',unit:'g',sap_naoh:0,buffer_pct:10,cost_per_unit:0,qty_on_hand:0})
-    :cat==='mica'?sb.from('addins').insert({type:'mica',name,cost:0}):sb.from('supply_items').insert({name});
+async function makeItem(cat,name,extra){ // new additive, mica or packaging item
+  const q=isIng(cat)?sb.from('ingredients').insert({name,category:'additive',inv_group:cat==='help'?'additive':'addin',unit:'g',sap_naoh:0,buffer_pct:10,cost_per_unit:0,qty_on_hand:0})
+    :cat==='mica'?sb.from('addins').insert({type:'mica',name,cost:0}):sb.from('supply_items').insert({name,...extra});
   const r=await q.select().single();
-  if(!r.error)(cat==='adds'?ING:cat==='mica'?ADDIN:SUPPLY).push(r.data);
+  if(!r.error)(isIng(cat)?ING:cat==='mica'?ADDIN:SUPPLY).push(r.data);
   return r;
 }
 window.invSave=async(id,add)=>{
   const c=invCard(id);if(!c||c.busy||!cardReady(c))return;
   c.busy=true;['sv-','ad-'].forEach(p=>{const b=document.getElementById(p+id);if(b)b.disabled=true;});
   const fail=m=>{c.busy=false;toast('Not saved: '+m);renderInvCards();};
-  if(c.isNew){const r=await makeItem(c.cat,titled(c.name));if(r.error)return fail(r.error.message);c.pick=r.data.id;c.list=[r.data];c.isNew=false;}
+  if(c.isNew){const look=c.cat==='ship'&&!!c.look,r=await makeItem(c.cat,titled(c.name),c.cat==='ship'?{track:look?'look':'count',per_order:!look&&c.per?1:0}:null);if(r.error)return fail(r.error.message);
+    if(look){c.busy=false;invCards=invCards.filter(x=>x.id!==id);toast('Added');renderInvCards();renderInvList();return;}
+    c.pick=r.data.id;c.list=[r.data];c.isNew=false;}
   const a=itemOf(c.pick,c.cat);if(!a)return fail('that item is gone');
   const cur=invCurrent(a.id,c.cat),ship=c.cat==='ship',v=cardBase(c);
   let bottles=(add&&cur?cur.left:[]).concat(v>0?[v]:[]);const oz=r2(bottles.reduce((t,x)=>t+x,0));if(ship)bottles=oz?[oz]:[];
@@ -1357,7 +1471,7 @@ function bottlePanel(c){
   return `<div id="bp" style="flex-basis:100%;border-top:1px solid var(--line);padding-top:14px">
     ${many?`<div class="dim" style="font-size:14px;margin-bottom:10px">Tick the ${K.w}s you put together, or fix an amount. Set a ${K.w} to 0 when it is empty.</div>`:''}
     ${b.map((x,i)=>`<div style="display:flex;align-items:center;gap:12px;margin-bottom:10px">${many?`<input type="checkbox" class="bpc" aria-label="${W} ${i+1}" ${b.length===2?'checked':''} style="width:28px;height:28px;accent-color:var(--accent)">`:''}<span style="flex:1;font-size:16px">${W}${many?' '+(i+1):''}</span><input class="bpz" data-u="${u}" data-v="${x}" type="number" inputmode="decimal" step="any" min="0" value="${r2(x/UO[u])}" aria-label="Amount, ${W} ${i+1}" style="${box}">${u?`<span class="dim">${u}</span>`:''}</div>`).join('')}
-    ${ship?`<div style="display:flex;align-items:center;gap:12px;margin-bottom:10px"><span style="flex:1;font-size:16px">Restock at or under</span><input id="bpLow" type="number" inputmode="numeric" step="1" min="0" value="${limitOf(c)}" aria-label="Restock at or under" style="${box}"></div>`:''}
+    ${ship?`<div style="display:flex;align-items:center;gap:12px;margin-bottom:10px"><span style="flex:1;font-size:16px">Restock at or under</span><input id="bpLow" type="number" inputmode="numeric" step="1" min="0" value="${limitOf(c)}" aria-label="Restock at or under" style="${box}"></div><label style="display:flex;align-items:center;gap:12px;font-size:16px;margin:4px 0 12px"><input type="checkbox" id="bpPer" ${num((itemOf(c.addin_id,'ship')||{}).per_order)>0?'checked':''} style="width:26px;height:26px;accent-color:var(--accent)">Take one off for every shipped order</label>`:''}
     <div class="${many?'row2':''}" style="margin-top:14px">${many?`<button type="button" class="bigbtn" style="font-size:16px" onclick="invPour('${c.id}',true)">Combine ticked</button>`:''}<button type="button" class="bigbtn inv-ghost" style="font-size:16px" onclick="invPour('${c.id}',false)">Save ${many?'amounts':'amount'}</button></div>
     <button type="button" class="bigbtn inv-ghost" style="font-size:16px;margin-top:10px;color:var(--dim)" onclick="invBottles('${c.id}')">Cancel, change nothing</button></div>`;
 }
@@ -1374,6 +1488,9 @@ window.invPour=async(id,merge)=>{
   const lowBox=$('#bpLow'),it=cat==='ship'&&itemOf(c.addin_id,'ship');
   if(it&&lowBox&&lowBox.value!==lowBox.defaultValue){const low=lowBox.value===''?null:Math.max(0,num(lowBox.value));
     const r=await sb.from('supply_items').update({low_at:low}).eq('id',it.id);if(r.error){c.busy=false;toast('Not saved: '+r.error.message);return;}it.low_at=low;}
+  const perBox=$('#bpPer');
+  if(it&&perBox&&perBox.checked!==num(it.per_order)>0){const per=perBox.checked?1:0;
+    const r=await sb.from('supply_items').update({per_order:per}).eq('id',it.id);if(r.error){c.busy=false;toast('Not saved: '+r.error.message);return;}it.per_order=per;}
   const {data,error}=await cntInsert({cat,addin_id:c.addin_id,name:c.name,supplier:c.supplier,oz,bottles:b,heard:merge?'combined':'edited amounts'});
   c.busy=false;if(error){toast('Not saved: '+error.message);return;}
   FCOUNT.push(data);invOpen=null;toast((merge?'Combined: ':'Saved: ')+amt(cat,oz)+(merge?' total':''));renderInvCards();renderInvList();
@@ -1394,17 +1511,18 @@ window.invDelete=async id=>{ // wipes every count for this item; the item itself
   FCOUNT=FCOUNT.filter(x=>countKey(x)!==countKey(c));invOpen=null;toast('Deleted');renderInvCards();renderInvList();
 };
 function renderInvList(){
-  renderInvHome();if(!invCat)return;
+  renderInvHome();renderLive();if(!invCat)return;
   const K=cc(),frag=invCat==='frag',q=($('#invSearch').value||'').toLowerCase().trim();
   const all=onHandOf(invCat);const list=all.filter(c=>!q||(c.name+' '+(c.supplier||'')).toLowerCase().includes(q)).sort((a,b)=>b.created_at.localeCompare(a.created_at));
   renderRestock();
   $('#invCount').textContent=all.length?'· '+all.length:'';
   $('#invSearch').style.display=all.length>6?'block':'none';
-  $('#invEmpty').style.display=all.length?'none':'block';
+  $('#invEmpty').style.display=all.length||(invCat==='ship'&&lookItems().length)?'none':'block';
   const g='font-size:15px;padding:12px 6px;';
-  $('#invList').innerHTML=list.map(c=>`<div class="hist-card" style="display:flex;flex-wrap:wrap;align-items:center;gap:12px"><div style="flex:1;min-width:0"><div class="nm">${esc(c.name)}</div><div class="meta">${frag?esc(c.supplier||'no supplier')+' · ':''}counted ${new Date(c.created_at).toLocaleDateString()}${c.used>=.005?' · '+r2(c.used)+' oz used since':''}${c.bought?' · '+amt(c.cat,c.bought)+' bought since':''}</div>${bottleText(c)?`<div style="font-size:15px;margin-top:6px">${bottleText(c)}</div>`:''}${(flagOf(c)||{}).state==='stopped'?'<div class="dim" style="font-size:15px;margin-top:6px">Off the restock list</div>':''}${frag&&c.addin_id?`<div data-van="${c.addin_id}">${vanChip(c.addin_id)}</div>`:''}${pageLink(itemOf(c.addin_id,c.cat),'View page')}</div><b class="mono" style="font-size:18px;white-space:nowrap;color:${isLow(c)?'var(--warn)':'var(--accent)'}">${amt(c.cat,c.onHand)}</b>${invOpen===c.id?bottlePanel(c):`<div style="flex-basis:100%;display:flex;gap:8px"><button type="button" class="bigbtn inv-ghost" style="flex:2;${g}" onclick="invBottles('${c.id}')">${c.left.length>1&&c.cat!=='ship'?'Combine or edit':'Edit amount'}</button>${c.onHand>0?`<button type="button" class="bigbtn inv-ghost" style="flex:1;${g}color:var(--warn)" onclick="invEmpty('${c.id}')">${K.each?'Out':'Empty'}</button>`:''}<button type="button" class="bigbtn inv-ghost" style="flex:1;${g}color:var(--bad)" onclick="invDelete('${c.id}')">Delete</button></div>`}</div>`).join('');
+  $('#invList').innerHTML=list.map(c=>`<div class="hist-card" style="display:flex;flex-wrap:wrap;align-items:center;gap:12px"><div style="flex:1;min-width:0"><div class="nm">${esc(c.name)}</div><div class="meta">${frag?esc(c.supplier||'no supplier')+' · ':''}counted ${new Date(c.created_at).toLocaleDateString()}${c.used>=.005?(c.cat==='ship'?' · '+c.used+' used by shipped orders':' · '+r2(c.used)+' oz used since'):''}${c.bought?' · '+amt(c.cat,c.bought)+' bought since':''}</div>${bottleText(c)?`<div style="font-size:15px;margin-top:6px">${bottleText(c)}</div>`:''}${(flagOf(c)||{}).state==='stopped'?'<div class="dim" style="font-size:15px;margin-top:6px">Off the restock list</div>':''}${frag&&c.addin_id?`<div data-van="${c.addin_id}">${vanChip(c.addin_id)}</div>`:''}${pageLink(itemOf(c.addin_id,c.cat),'View page')}</div><b class="mono" style="font-size:18px;white-space:nowrap;color:${isLow(c)?'var(--warn)':'var(--accent)'}">${amt(c.cat,c.onHand)}</b>${invOpen===c.id?bottlePanel(c):`<div style="flex-basis:100%;display:flex;gap:8px"><button type="button" class="bigbtn inv-ghost" style="flex:2;${g}" onclick="invBottles('${c.id}')">${c.left.length>1&&c.cat!=='ship'?'Combine or edit':'Edit amount'}</button>${c.onHand>0?`<button type="button" class="bigbtn inv-ghost" style="flex:1;${g}color:var(--warn)" onclick="invEmpty('${c.id}')">${K.each?'Out':'Empty'}</button>`:''}<button type="button" class="bigbtn inv-ghost" style="flex:1;${g}color:var(--bad)" onclick="invDelete('${c.id}')">Delete</button></div>`}</div>`).join('');
   // short lists also show what still needs counting, one tap each
-  const done=new Set(all.map(c=>c.addin_id)),todo=['oils','adds','ship'].includes(invCat)?poolOf(invCat).filter(a=>!done.has(a.id)).sort((a,b)=>a.name.localeCompare(b.name)):[];
+  $('#invLook').innerHTML=invCat==='ship'?lookHTML():'';
+  const done=new Set(all.map(c=>c.addin_id)),todo=isIng(invCat)||invCat==='ship'?poolOf(invCat).filter(a=>!done.has(a.id)).sort((a,b)=>a.name.localeCompare(b.name)):[];
   $('#invTodo').innerHTML=todo.length?`<h2 class="sec" style="margin-top:24px">Not counted yet · ${todo.length}</h2><div style="display:flex;flex-wrap:wrap;gap:10px">${todo.map(a=>`<button type="button" class="mica-tag" style="font-family:var(--sans);font-size:16px" onclick="invCountOne('${a.id}')">${esc(a.name)}</button>`).join('')}</div>`:'';
 }
 $('#invSearch').addEventListener('input',renderInvList);
@@ -1426,15 +1544,16 @@ function ingPrice(id){ // oils and additives: what she paid last, then SoapDock'
     (pl.length?'<div class="dim" style="font-size:13px;margin-top:8px">Saved supplier prices</div>'+pl.map(x=>`<div style="display:flex;gap:10px;align-items:center;font-size:15px"><span style="flex:1">${esc(x.supplier||'')}</span><span class="mono">${money(num(x.cost_per_g)*453.592)}/lb</span>${pageLink(x,'View')}</div>`).join(''):'')||'<div class="dim" style="font-size:14px;margin-top:4px">no saved price</div>';
 }
 function renderRestock(){
-  const cat=invCat||'frag',K=CATS[cat],u=K.lu||(K.each?'':'oz'),items=rsItems();$('#rsCount').textContent=items.length||'';
+  const cat=invCat||'frag',K=CATS[cat],u=K.lu||(K.each?'':'oz'),items=rsItems(),looks=cat==='ship'?lookItems().filter(a=>a.low_since):[];$('#rsCount').textContent=(items.length+looks.length)||'';
   $('#rsUnit').textContent=u||'left';
   if(document.activeElement!==$('#rsMax'))$('#rsMax').value=r2(LIM[cat]/UO[u]);
   $('#rsGo').style.display=items.length&&cat==='frag'?'block':'none';
-  $('#rsList').innerHTML=items.length?items.map(c=>{
+  const lookRows=looks.map(a=>`<div style="border-top:1px solid var(--line);padding:14px 0;display:flex;align-items:center;gap:12px"><div style="flex:1;font-size:17px;font-weight:600">${esc(a.name)}<div style="font-size:14px;font-weight:400;color:var(--warn);margin-top:2px">Running low</div></div><button type="button" class="bigbtn inv-ghost" style="width:auto;font-size:15px;padding:12px 16px" onclick="lookLow('${a.id}',false)">Got more</button></div>`).join('');
+  $('#rsList').innerHTML=lookRows+(items.length?items.map(c=>{
     const a=itemOf(c.addin_id,cat)||{},frag=cat==='frag',url=safeUrl(a.product_url);
-    const price=frag?fragPrice(c,a):cat==='oils'||cat==='adds'?ingPrice(c.addin_id):'';
+    const price=frag?fragPrice(c,a):isIng(cat)?ingPrice(c.addin_id):'';
     return `<div style="border-top:1px solid var(--line);padding:14px 0"><div style="display:flex;gap:12px;align-items:baseline"><div style="flex:1;min-width:0"><div style="font-size:17px;font-weight:600">${esc(c.name)}</div>${frag?`<div class="dim mono" style="font-size:13px;margin-top:2px">${esc(c.supplier||'no supplier')}</div>`:''}</div><b class="mono" style="color:var(--warn);white-space:nowrap">${amt(cat,c.onHand)} left</b></div>${frag&&c.addin_id?`<div data-van="${c.addin_id}">${vanChip(c.addin_id)}</div>`:''}${price}${url?`<a href="${esc(url)}" target="_blank" rel="noopener" style="display:inline-block;color:var(--accent);padding:10px 0 0;font-size:15px">Open supplier page ↗</a>`:''}${c.addin_id?`<div class="row2" style="margin-top:12px"><button type="button" class="bigbtn inv-ghost" style="font-size:15px;padding:12px 6px" onclick="rsHold('${c.addin_id}','later')">Not now</button><button type="button" class="bigbtn inv-ghost" style="font-size:15px;padding:12px 6px;color:var(--dim)" onclick="rsHold('${c.addin_id}','stopped')">Remove from list</button></div>`:''}</div>`;}).join('')
-    :`<div class="dim" style="font-size:15px">${onHandOf(cat).length?'Nothing is running low.':'Things show up here once they are counted and run low.'}</div>`;
+    :lookRows?'':`<div class="dim" style="font-size:15px">${onHandOf(cat).length?'Nothing is running low.':'Things show up here once they are counted and run low.'}</div>`);
   const held=onHandOf(cat).map(c=>[c,flagOf(c)]).filter(([c,f])=>f&&(f.state==='stopped'||isLow(c)));
   $('#rsHeld').innerHTML=held.length?`<div class="dim" style="font-size:15px;border-top:1px solid var(--line);padding-top:14px;margin-top:14px">Set aside · ${held.length}</div>`+held.map(([c,f])=>`<div style="display:flex;align-items:center;gap:12px;padding:10px 0"><div style="flex:1;min-width:0"><div style="font-size:16px">${esc(c.name)}</div><div class="dim" style="font-size:14px">${f.state==='stopped'?'Removed from the restock list':'Not now, back '+fmtMD(localDay(f.until))}</div></div><button type="button" class="bigbtn inv-ghost" style="width:auto;font-size:15px;padding:11px 16px" onclick="rsBack('${f.id}')">Bring back</button></div>`).join(''):'';
 }
