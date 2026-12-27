@@ -110,7 +110,7 @@ sub("""<div style="display:flex;gap:10px;margin-top:14px"><button type="button" 
 
 # ---- once an oil is picked, don't lay out the others like a question ----
 sub("      ${opts?`<div style=\"margin-top:16px;border-top", "      ${c.pick&&c.list.length>1&&!c.open&&!c.isNew?`<button type=\"button\" onclick=\"invOpenList('${c.id}')\" style=\"background:none;border:none;color:var(--accent);font-family:var(--sans);font-size:16px;padding:14px 0 4px;cursor:pointer\">Not that one? See ${c.list.length-1} more</button>`:opts?`<div style=\"margin-top:16px;border-top")
-sub("window.invPick=(id,a)=>{const c=invCard(id);c.pick=a;", "window.invOpenList=id=>{invCard(id).open=true;renderInvCards();};\nwindow.invPick=(id,a)=>{const c=invCard(id);c.pick=a;c.open=false;")
+sub("window.invPick=(id,a)=>{const c=invCard(id),off=c.pick===a;c.pick=off?null:a;", "window.invOpenList=id=>{invCard(id).open=true;renderInvCards();};\nwindow.invPick=(id,a)=>{const c=invCard(id),off=c.pick===a;c.pick=off?null:a;c.open=false;")
 
 # ---- an amount judged by eye is marked as a guess until she types over it ----
 sub("<label>${lbl}</label><div style=\"display:flex;gap:10px\"><input id=\"oz-", "<label>${lbl}</label>${c.guess?`<div class=\"warn\" id=\"gs-${c.id}\" style=\"margin:0 0 10px\">That is a guess from how you described it. Change it if it looks off.</div>`:''}<div style=\"display:flex;gap:10px\"><input id=\"oz-")

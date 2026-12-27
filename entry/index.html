@@ -1754,11 +1754,9 @@ function renderInvCards(){
   $('#invCards').innerHTML=invCards.filter(c=>c.cat===invCat).map((c,i,all)=>{
     const K=CATS[c.cat],frag=c.cat==='frag',ship=!!K.each,cur=c.pick&&invCurrent(c.pick,c.cat);
     const opts=c.isNew?'':c.list.map(a=>`<div class="mrow${c.pick===a.id?' on':''}" onclick="invPick('${c.id}','${a.id}')"><div style="min-width:0;flex:1"><div class="nm">${esc(a.name)}</div>${frag||a.supplier?`<div class="dim mono" style="font-size:12px;margin-top:2px">${esc(a.supplier||'no supplier')}${a.type==='eo'?' · essential oil':''}</div>`:''}${pageLink(a,'View page')}</div><span class="chk"><span>✓</span></span></div>`).join('');
-    const nw=asNew(c),hint=c.isNew?`New item. Check the name, then save.`:nw?`Not in SoapDock yet. Check the spelling, then save it as new${c.list.length?', or pick from the matches below':''}.`:!c.list.length?(c.cat==='oils'?'SoapDock does not have this oil. Fix the name, or add it on the desktop under On Hand, because lye amounts depend on its details.':''):!c.pick?'Which one is it?':'';
+    const nw=asNew(c),hint=c.isNew?`New item. Check the name, then save.`:nw?`${c.list.length?'Adding a new one. Check the name and supplier, then save it as new, or pick from the matches below.':'Not in SoapDock yet. Check the spelling, then save it as new.'}`:!c.list.length?(c.cat==='oils'?'SoapDock does not have this oil. Fix the name, or add it on the desktop under On Hand, because lye amounts depend on its details.':''):!c.pick?'Which one is it?':'';
     const add=nw?'':c.isNew?(c.list.length||c.cat!=='ship'?`<button type="button" class="addin-add" style="width:100%" onclick="invNew('${c.id}',false)">‹ Back to the list</button>`:''):c.cat==='oils'?'':
-      frag&&c.adding?`<div class="field" style="margin-top:14px"><label>Where is it from?</label>${supField(c.supplier,c.id).replace(/^.*?<\/label>/,'')}
-        <button type="button" class="addin-add" style="width:100%" onclick="invAddNew('${c.id}')">Add “${esc(c.name)}” to the oil list</button>`
-      :`<button type="button" class="addin-add" style="width:100%;margin-top:10px" onclick="invNew('${c.id}',true)">${c.pick?'+ Not listed, add as new':`+ Add “${esc(titled(c.name))}”${frag&&c.supplier?' from '+esc(c.supplier):''} as new`}</button>`;
+      `<button type="button" class="addin-add" style="width:100%;margin-top:10px" onclick="invNew('${c.id}',true)">${c.pick?'+ Not listed, add as new':`+ Add “${esc(titled(c.name))}”${frag&&c.supplier?' from '+esc(c.supplier):''} as new`}</button>`;
     const off=cardReady(c)?'':'style="opacity:.45"',pk=c.pick&&itemOf(c.pick,c.cat),addTop=!c.pick; // nothing chosen yet: adding it as new is right under the question
     const lbl=ship?'How many':frag?'Ounces in the bottle':'Amount in the '+K.w;
     const unit=K.units.length>1?`<select id="un-${c.id}" aria-label="Unit" onchange="invUnit('${c.id}',this.value)" style="width:110px;font-size:18px">${K.units.map(u=>`<option ${u===c.unit?'selected':''}>${u}</option>`).join('')}</select>`:'';
@@ -1780,7 +1778,7 @@ function renderInvCards(){
       ${opts?`<div style="margin-top:16px;border-top:1px solid var(--line);padding-top:10px">${c.list.length>1?`<div class="dim" style="font-size:14px;margin-bottom:4px">${c.pick?'All matches':'Matches'}</div>`:''}<div class="inv-opts">${opts}</div>${addTop?'':add}</div>`:''}
     </div>`;}).join('');
 }
-window.invPick=(id,a)=>{const c=invCard(id);c.pick=a;c.supMiss=false;renderInvCards();
+window.invPick=(id,a)=>{const c=invCard(id),off=c.pick===a;c.pick=off?null:a;c.supMiss=false;renderInvCards();if(off)return;
   // picked from low in the list: bring the amount and Save back into view
   const el=document.getElementById(id);if(el&&el.getBoundingClientRect().top<70)window.scrollTo({top:window.scrollY+el.getBoundingClientRect().top-70,behavior:'smooth'});
   if(c.cat==='frag')vanFill([a]);};
@@ -1790,15 +1788,9 @@ function cardBtns(c){['sv-','ad-'].forEach(p=>{const b=document.getElementById(p
 window.invOz=(id,v)=>{const c=invCard(id);c.oz=v;cardBtns(c);};
 window.invUnit=(id,u)=>{invCard(id).unit=u;invKeep();};
 window.invDrop=id=>{invCards=invCards.filter(c=>c.id!==id);renderInvCards();};
-window.invNew=(id,on)=>{const c=invCard(id);if(c.cat==='frag'){if(on&&c.supplier){invAddNew(id);return;}c.adding=on;}else{c.isNew=on;c.pick=null;shipGuess(c);}renderInvCards();};
+window.invNew=(id,on)=>{const c=invCard(id);if(c.cat==='frag'){c.pick=null;c.supMiss=on;}else{c.isNew=on;c.pick=null;shipGuess(c);}renderInvCards();};
 window.invHow=(id,look)=>{invCard(id).look=look;renderInvCards();};
 window.invPer=(id,on)=>{invCard(id).per=on;invKeep();};
-window.invAddNew=async id=>{ // fragrance: goes on the oil list with its supplier
-  const c=invCard(id);if(c.busy||!c.name)return;c.busy=true;
-  const {data,error}=await sb.from('addins').insert({type:'fragrance',name:titled(c.name),supplier:c.supplier||null,cost:0}).select().single();
-  c.busy=false;if(error){toast('Error: '+error.message);return;}
-  ADDIN.push(data);c.list=[data,...c.list].slice(0,6);c.pick=data.id;c.adding=false;c.supMiss=false;c.look4=true;toast('Added. Check the ounces, then Save');renderInvCards();
-};
 async function makeItem(cat,name,extra){ // new additive, mica or packaging item
   const q=isIng(cat)?sb.from('ingredients').insert({name,category:'additive',inv_group:cat==='help'?'additive':'addin',unit:'g',sap_naoh:0,buffer_pct:10,cost_per_unit:0,qty_on_hand:0,...extra})
     :cat==='mica'?sb.from('addins').insert({type:'mica',name,cost:0,...extra}):sb.from('supply_items').insert({name,...extra});
@@ -1813,7 +1805,9 @@ window.invSave=async(id,add)=>{
   c.busy=true;['sv-','ad-'].forEach(p=>{const b=document.getElementById(p+id);if(b)b.disabled=true;});
   const fail=m=>{c.busy=false;toast('Not saved: '+m);renderInvCards();};
   if(asNew(c)){if(c.cat!=='frag')c.isNew=true;
-    else{const r=await sb.from('addins').insert({type:'fragrance',name:titled(c.name),supplier:c.supplier||null,cost:0}).select().single();if(r.error)return fail(r.error.message);
+    else{const had=ADDIN.find(a=>a.type==='fragrance'&&c.supplier&&a.supplier===c.supplier&&invKey(a.name)===invKey(c.name)); // she picked a supplier that already has it: use that one
+      if(had){c.pick=had.id;c.supMiss=false;c.busy=false;toast('That one is already in SoapDock, so I picked it. Check it, then Save');renderInvCards();return;}
+      const r=await sb.from('addins').insert({type:'fragrance',name:titled(c.name),supplier:c.supplier||null,cost:0}).select().single();if(r.error)return fail(r.error.message);
       ADDIN.push(r.data);c.pick=r.data.id;c.supMiss=false;c.look4=true;}}
   if(c.isNew){const look=c.cat==='ship'&&!!c.look,r=await makeItem(c.cat,titled(c.name),{supplier:c.supplier||null,...(c.cat==='ship'?{track:look?'look':'count',per_order:!look&&c.per?1:0}:{})});if(r.error)return fail(r.error.message);
     if(look){c.busy=false;invCards=invCards.filter(x=>x.id!==id);toast('Added');renderInvCards();renderInvList();invTop();return;}
