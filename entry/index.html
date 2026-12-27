@@ -466,6 +466,7 @@ async function loadAll(){
 }
 
 document.querySelectorAll('nav.tabs button').forEach(btn=>btn.onclick=()=>{
+  $('#saveBar').style.display=btn.dataset.v==='log'&&$('#logStep2').style.display==='block'?'block':'none'; // the save button belongs to Make only
   if(btn.dataset.v==='inv')invLiveView();
   if(btn.dataset.v==='inv')vanFill(FCOUNT.filter(c=>(c.cat||'frag')==='frag').map(c=>c.addin_id).filter(Boolean));
   document.querySelectorAll('nav.tabs button').forEach(b=>b.classList.remove('active'));
