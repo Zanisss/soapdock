@@ -31,6 +31,7 @@
   .mic{width:104px;height:104px;border-radius:50%;padding:0;background:var(--accent);border:none;color:#04110f;font-size:17px;margin:0 auto 12px;display:block} .mic.on{background:var(--bad)}
   .opt{display:flex;gap:12px;align-items:center;width:100%;text-align:left;margin-top:8px;font-weight:500} .opt.on{border-color:var(--accent)}
   .opt span{flex:1;min-width:0} .li{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid var(--line)}
+  td{text-align:center;padding:9px 6px;border-top:1px solid var(--line);font-family:var(--mono)} th{padding:9px 6px}
   .stat{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:14px 0} .stat b{display:block;font-family:var(--mono);font-size:26px}
 </style>
 </head>
@@ -56,28 +57,30 @@ const sb=supabase.createClient("https://eureoeibnffqqupqynsl.supabase.co","eyJhb
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let list=[];try{list=JSON.parse(localStorage.getItem('sd_voice_test')||'[]');}catch(e){}
 const keep=()=>{try{localStorage.setItem('sd_voice_test',JSON.stringify(list));}catch(e){}};
-async function ask(text,last){const t=performance.now(),{data,error}=await sb.functions.invoke('voice-parse',{body:{text,last}});
+async function ask(text,last,mode){const t=performance.now(),{data,error}=await sb.functions.invoke('voice-parse',{body:{text,last,mode}});
   if(error){let m=error.message;try{m=(await error.context.json()).error||m;}catch(e){}throw new Error(m);}if(data.error)throw new Error(data.error);data.total=Math.round(performance.now()-t);return data;}
 // -- 1. her phrases --
-const nk=s=>(s||'').toLowerCase().replace(/\(.*?\)|\*|'/g,'').replace(/&/g,'and').replace(/fragrance oil.*$/,'').replace(/[^a-z0-9]+/g,' ').trim();
+const nk=s=>(s||'').toLowerCase().replace(/['’*]/g,'').replace(/&/g,' and ').replace(/\((?:type|special order|redist|natural)[^)]*\)/g,' ').replace(/\b(fragrance oil|essential oil|flavor oil|sweetened|eo and fo blend|type)\b.*$/,' ').replace(/[^a-z0-9]+/g,' ').trim(); // same as the server's norm()
+const MODES=[['pick','Claude, quick'],['think','Claude, thinking first']];
 $('#run').onclick=async()=>{
-  const b=$('#run');b.disabled=true;$('#res').innerHTML='';const run=new Date().toISOString();
+  const b=$('#run');b.disabled=true;$('#res').innerHTML='';const stamp=new Date().toISOString();
   try{
     const {data,error}=await sb.from('fragrance_counts').select('addin_id,name,supplier,oz,bottles,heard').order('created_at');if(error)throw error;
-    const P=data.filter(x=>x.heard&&!['edited amounts','marked empty','picked from list','combined'].includes(x.heard)),R=[];let done=0,stop='';
-    const one=async x=>{
-      let r;try{r=await ask(x.heard);}catch(e){try{r=await ask(x.heard);}catch(e2){r={error:e2.message};}}
-      const i=(r.items||[])[0]||{oils:[]},o=i.oils||[],top=o[0];
-      const score=r.error?'error':top&&top.id===x.addin_id?'exact':top&&nk(top.name)===nk(x.name)?'name':o.some(z=>z.id===x.addin_id)?'listed':'miss';
+    const P=data.filter(x=>x.heard&&!['edited amounts','marked empty','picked from list','combined'].includes(x.heard)),ALL={};let done=0;
+    const one=async(x,mode,R)=>{
+      let r;try{r=await ask(x.heard,null,mode);}catch(e){try{r=await ask(x.heard,null,mode);}catch(e2){r={error:e2.message};}}
+      const i=(r.items||[])[0]||{oils:[]},o=i.oils||[],top=o[0],same=n=>nk(n)===nk(x.name);
+      const score=r.error?'error':top&&top.id===x.addin_id?'exact':top&&same(top.name)?'name':o.some(z=>same(z.name))?'listed':'miss';
       const amt=(x.bottles||[+x.oz]).map(Number).includes(i.ounces)||(i.ounces===0&&!+x.oz);
-      R.push({said:x.heard,want:{name:x.name,supplier:x.supplier,bottles:x.bottles,oz:+x.oz},got:{action:r.action,error:r.error,oils:o.map(z=>z.name+' | '+z.supplier),sure:i.sure,ounces:i.ounces,new_name:i.new_name,items:(r.items||[]).length,say:r.say,amt},score,ms:r.total||null,usage:r.usage||null,run});
-      if(r.error)stop=r.error;$('#prog').textContent=++done+' of '+P.length;};
-    await one(P[0]);if(stop)throw new Error(stop); // the first one also stores the list so the rest are quick
-    const q=P.slice(1);await Promise.all([1,2,3,4].map(async()=>{while(q.length)await one(q.shift());}));
-    const n=k=>R.filter(r=>r.score===k).length,ms=R.map(r=>r.ms).filter(Boolean).sort((a,b)=>a-b),good=n('exact')+n('name');
-    $('#res').innerHTML=`<div class="stat"><div><b>${good} of ${R.length}</b>right scent first</div><div><b>${n('listed')}</b>right one further down</div><div><b>${n('miss')+n('error')}</b>missed</div><div><b>${R.filter(r=>r.got.amt).length}</b>same amount</div><div><b>${(ms[ms.length>>1]/1000).toFixed(1)}s</b>typical wait</div></div>`+
-      R.filter(r=>!['exact','name'].includes(r.score)||!r.got.amt).map(r=>`<div class="li sm"><span>“${esc(r.said)}”<br><span class="dim">saved: ${esc(r.want.name)}, ${esc((r.want.bottles||[r.want.oz]).join(' + '))} oz</span></span><span style="text-align:right">${esc(r.got.error||(r.got.oils[0]||r.got.new_name||'nothing').split(' | ')[0])}<br><span class="dim">${r.got.ounces??'no amount'} oz</span></span></div>`).join('');
-    const s=await sb.from('voice_tests').insert(R);$('#prog').textContent=s.error?'Done, but the scores were not saved: '+s.error.message:'Done. Scores saved for Claude to read.';
+      R.push({said:x.heard,want:{name:x.name,supplier:x.supplier,bottles:x.bottles,oz:+x.oz},got:{action:r.action,error:r.error,oils:o.map(z=>z.name+' | '+z.supplier),near:(r.near||[]).slice(0,5),nearOk:same((r.near||[])[0]||''),server:r.ms,sure:i.sure,ounces:i.ounces,new_name:i.new_name,items:(r.items||[]).length,say:r.say,amt},score,ms:r.total||null,usage:r.usage||null,run:stamp+' '+mode});
+      $('#prog').textContent=++done+' of '+P.length*MODES.length;if(r.error&&R.length===1)throw new Error(r.error);};
+    for(const [mode] of MODES){const R=ALL[mode]=[];await one(P[0],mode,R);const q=P.slice(1);await Promise.all([1,2,3,4].map(async()=>{while(q.length)await one(q.shift(),mode,R);}));}
+    const row=(t,good,down,miss,amt,sec)=>`<tr><th scope="row" style="text-align:left;font-weight:600">${t}</th><td>${good}</td><td>${down}</td><td>${miss}</td><td>${amt}</td><td>${sec}</td></tr>`,med=R=>{const m=R.map(r=>r.ms).filter(Boolean).sort((a,b)=>a-b);return (m[m.length>>1]/1000).toFixed(1)+'s';},N=P.length;
+    const f=ALL.pick;
+    $('#res').innerHTML=`<div style="overflow-x:auto"><table class="sm" style="width:100%;border-collapse:collapse;margin-top:14px"><tr class="dim"><th style="text-align:left">Of ${N}</th><th>Right first</th><th>Further down</th><th>Missed</th><th>Amount</th><th>Wait</th></tr>`+
+      row('Sound match, no Claude',f.filter(r=>r.got.nearOk).length,'','','','')+MODES.map(([m,t])=>{const R=ALL[m],n=k=>R.filter(r=>r.score===k).length;return row(t,n('exact')+n('name'),n('listed'),n('miss')+n('error'),R.filter(r=>r.got.amt).length,med(R));}).join('')+'</table></div>'+
+      MODES.map(([m,t])=>`<h3 class="sm" style="margin-top:18px">${t}: worth a look</h3>`+(ALL[m].filter(r=>!['exact','name'].includes(r.score)||!r.got.amt).map(r=>`<div class="li sm"><span>“${esc(r.said)}”<br><span class="dim">saved: ${esc(r.want.name)}, ${esc((r.want.bottles||[r.want.oz]).join(' + '))} oz</span></span><span style="text-align:right">${esc(r.got.error||(r.got.oils[0]||r.got.new_name||'nothing').split(' | ')[0])}<br><span class="dim">${r.got.ounces??'no amount'} oz</span></span></div>`).join('')||'<p class="dim sm">None.</p>')).join('');
+    const s=await sb.from('voice_tests').insert(Object.values(ALL).flat());$('#prog').textContent=s.error?'Done, but the scores were not saved: '+s.error.message:'Done. Scores saved for Claude to read.';
   }catch(e){$('#prog').textContent='Stopped: '+e.message;}
   b.disabled=false;};
 // -- 2. try it --
