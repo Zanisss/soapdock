@@ -1290,18 +1290,41 @@ function vanOf(a){
 }
 function pageLink(a,label){const u=safeUrl(a&&a.product_url);
   return u?`<a href="${esc(u)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="display:inline-block;color:var(--accent);padding:10px 14px 6px 0;font-size:15px">${label} ↗</a>`:'';}
-function vanChip(id){
-  const a=ADDIN.find(x=>x.id===id);if(!a)return'';const v=vanOf(a);
-  const box=(t,c)=>`<span style="display:inline-block;margin-top:8px;padding:4px 10px;border-radius:20px;border:1px solid ${c};color:${c};font-size:14px;font-weight:600">${esc(t)}</span>`;
-  if(v)return box(v.txt,v.has?'var(--warn)':'var(--good)');
-  return box(vanTried.has(id)&&!vanTried.busy?'Vanilla not listed':a.product_url?'Checking vanilla…':'Vanilla unknown','var(--dim)');
+// -- how it behaves in cold process soap: Wholesale Supplies Plus and Nature's Garden publish all four, CandleScience all but ricing, The Flaming Candle none --
+const SOAP_KEYS={acc:'CP Acceleration',col:'CP Color After Cure',ric:'CP Ricing',sep:'CP Separation'}, SOAP_CHECKED='Soap Facts Checked';
+function soapOf(a){
+  const sp=(a&&a.specs)||{},n=(a&&a.notes)||'',cs=r=>{const m=n.match(r);return m?m[1].trim():'';};
+  const o={acc:sp[SOAP_KEYS.acc]||cs(/Accel: ?([^,|]*)/),col:sp[SOAP_KEYS.col]||cs(/Discolor: ?([^,|]*)/),ric:sp[SOAP_KEYS.ric]||'',sep:sp[SOAP_KEYS.sep]||cs(/Sep: ?([^,|]*)/)};
+  return o.acc||o.col||o.ric||o.sep?o:null;
 }
+// the supplier's highest use rate for soap; 0 means they don't clear it for soap
+const soapMax=a=>{const v=a&&a.specs&&a.specs.Soap;return /^\d/.test(v||'')?parseFloat(v):null;};
+function vanChip(id){
+  const a=ADDIN.find(x=>x.id===id);if(!a)return'';const v=vanOf(a),s=soapOf(a),busy=a.product_url&&!factsDone(a)&&(!vanTried.has(id)||vanTried.busy);
+  const G='var(--good)',W='var(--warn)',B='var(--bad)',D='var(--dim)',out=[];
+  const box=(t,c)=>out.push(`<span style="display:inline-block;padding:4px 10px;border-radius:20px;border:1px solid ${c};color:${c};font-size:14px;font-weight:600">${esc(t)}</span>`);
+  if(soapMax(a)===0)box('Supplier lists 0% for soap',B);
+  if(v)box(v.txt,v.has?W:G);else box(busy?'Checking supplier…':'Vanilla not listed',D);
+  const nt=x=>/not tested/i.test(x),no=x=>/^none$/i.test(x);
+  if(!s){if(!busy)box('Soap test not listed',D);}
+  else if([s.acc,s.col,s.ric,s.sep].every(x=>!x||nt(x)))box('Not tested in soap',D);
+  else{
+    const sev=x=>/severe|excessive|heavy|high|fast/i.test(x)?B:W;
+    const one=(x,none,bad,name)=>!x?box(name+' not listed',D):nt(x)?box(name+' not tested',D):no(x)?box(none,G):bad(x);
+    one(s.acc,'No acceleration',x=>box(x+' acceleration',sev(x)),'Acceleration');
+    one(s.col,'No color change',x=>box('Cures '+x.toLowerCase(),W),'Color');
+    one(s.ric,'No ricing',x=>box(/^rices$|^yes$/i.test(x)?'Rices':x+' ricing',sev(x)),'Ricing');
+    one(s.sep,'No separation',x=>box(/^separates$|^yes$/i.test(x)?'Separates':x+' separation',/^separates$|^yes$/i.test(x)?B:sev(x)),'Separation');
+  }
+  return `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">${out.join('')}</div>`;
+}
+const factsDone=a=>!!(a.specs&&a.specs[SOAP_CHECKED])||!!(vanOf(a)&&soapOf(a));
 async function vanFill(ids){
-  const need=[...new Set(ids)].filter(id=>{const a=ADDIN.find(x=>x.id===id);return a&&a.product_url&&!vanOf(a)&&!vanTried.has(id);});
+  const need=[...new Set(ids)].filter(id=>{const a=ADDIN.find(x=>x.id===id);return a&&a.product_url&&!factsDone(a)&&!vanTried.has(id);});
   if(!need.length)return;need.forEach(id=>vanTried.add(id));vanTried.busy=true;
   for(let i=0;i<need.length;i+=25){
-    const {data}=await sb.functions.invoke('fragrance-price',{body:{action:'vanilla',addin_ids:need.slice(i,i+25)}});
-    ((data&&data.results)||[]).forEach(r=>{const a=ADDIN.find(x=>x.id===r.addin_id);if(a&&r.vanilla!=null)a.specs={...(a.specs||{}),[VAN_KEY]:String(r.vanilla)};});
+    const {data}=await sb.functions.invoke('fragrance-price',{body:{action:'facts',addin_ids:need.slice(i,i+25)}});
+    ((data&&data.results)||[]).forEach(r=>{const a=ADDIN.find(x=>x.id===r.addin_id);if(a&&r.specs)a.specs={...(a.specs||{}),...r.specs};});
   }
   vanTried.busy=false;
   // repaint without disturbing a card she is typing in
