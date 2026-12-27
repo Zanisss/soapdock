@@ -299,6 +299,14 @@
 
 <div id="toast"></div>
 
+<div class="sheet-overlay" id="soapSheet">
+  <div class="pick-sheet" role="dialog" aria-label="My soap notes">
+    <div class="pick-top" style="font-family:var(--sans);gap:12px"><b id="soapName" style="font-size:18px;min-width:0"></b><button type="button" onclick="soapClose()" style="background:none;border:none;color:var(--accent);font-size:16px;font-family:var(--sans);padding:10px 0 10px 14px;cursor:pointer">Cancel</button></div>
+    <div class="pick-list" id="soapBody" style="padding:16px 18px"></div>
+    <button type="button" class="pick-done" id="soapSaveBtn" onclick="soapSave()">Save</button>
+  </div>
+</div>
+
 <div class="sheet-overlay" id="micaSheet" onclick="if(event.target===this)closePicker()">
   <div class="pick-sheet">
     <div class="pick-head">
@@ -1297,12 +1305,14 @@ function soapOf(a){
   const o={acc:sp[SOAP_KEYS.acc]||cs(/Accel: ?([^,|]*)/),col:sp[SOAP_KEYS.col]||cs(/Discolor: ?([^,|]*)/),ric:sp[SOAP_KEYS.ric]||'',sep:sp[SOAP_KEYS.sep]||cs(/Sep: ?([^,|]*)/)};
   return o.acc||o.col||o.ric||o.sep?o:null;
 }
+// what Jenny entered herself, kept apart from the supplier's results so neither overwrites the other; hers is what shows
+const MINE='My Soap Notes', mineOf=a=>(a&&a.specs&&a.specs[MINE])||{};
 // the supplier's highest use rate for soap; 0 means they don't clear it for soap
 const soapMax=a=>{const v=a&&a.specs&&a.specs.Soap;return /^\d/.test(v||'')?parseFloat(v):null;};
 function vanChip(id){
-  const a=ADDIN.find(x=>x.id===id);if(!a)return'';const v=vanOf(a),s=soapOf(a),busy=a.product_url&&!factsDone(a)&&(!vanTried.has(id)||vanTried.busy);
+  const a=ADDIN.find(x=>x.id===id);if(!a)return'';const v=vanOf(a),mine=mineOf(a),sup=soapOf(a),own=Object.keys(SOAP_KEYS).filter(k=>mine[k]),s=own.length?{...(sup||{}),...Object.fromEntries(own.map(k=>[k,mine[k]]))}:sup,busy=a.product_url&&!factsDone(a)&&(!vanTried.has(id)||vanTried.busy);
   const G='var(--good)',W='var(--warn)',B='var(--bad)',D='var(--dim)',out=[];
-  const box=(t,c)=>out.push(`<span style="display:inline-block;padding:4px 10px;border-radius:20px;border:1px solid ${c};color:${c};font-size:14px;font-weight:600">${esc(t)}</span>`);
+  let k='';const box=(t,c)=>out.push(`<span style="display:inline-block;padding:4px 10px;border-radius:20px;border:1px solid ${c};color:${c};font-size:14px;font-weight:600">${mine[k]?'✎ ':''}${esc(t)}</span>`);
   if(soapMax(a)===0)box('Supplier lists 0% for soap',B);
   if(v)box(v.txt,v.has?W:G);else box(busy?'Checking supplier…':'Vanilla not listed',D);
   const nt=x=>/not tested/i.test(x),no=x=>/^none$/i.test(x);
@@ -1311,13 +1321,41 @@ function vanChip(id){
   else{
     const sev=x=>/severe|excessive|heavy|high|fast/i.test(x)?B:W;
     const one=(x,none,bad,name)=>!x?box(name+' not listed',D):nt(x)?box(name+' not tested',D):no(x)?box(none,G):bad(x);
-    one(s.acc,'No acceleration',x=>box(x+' acceleration',sev(x)),'Acceleration');
-    one(s.col,'No color change',x=>box('Cures '+x.toLowerCase(),W),'Color');
-    one(s.ric,'No ricing',x=>box(/^rices$|^yes$/i.test(x)?'Rices':x+' ricing',sev(x)),'Ricing');
-    one(s.sep,'No separation',x=>box(/^separates$|^yes$/i.test(x)?'Separates':x+' separation',/^separates$|^yes$/i.test(x)?B:sev(x)),'Separation');
+    k='acc';one(s.acc,'No acceleration',x=>box(x+' acceleration',sev(x)),'Acceleration');
+    k='col';one(s.col,'No color change',x=>box('Cures '+x.toLowerCase(),W),'Color');
+    k='ric';one(s.ric,'No ricing',x=>box(/^rices$|^yes$/i.test(x)?'Rices':x+' ricing',sev(x)),'Ricing');
+    k='sep';one(s.sep,'No separation',x=>box(/^separates$|^yes$/i.test(x)?'Separates':x+' separation',/^separates$|^yes$/i.test(x)?B:sev(x)),'Separation');
   }
-  return `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">${out.join('')}</div>`;
+  return `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">${out.join('')}</div>${mine.note?`<div style="font-size:15px;margin-top:8px">✎ ${esc(mine.note)}</div>`:''}<button type="button" onclick="soapOpen('${id}')" style="background:none;border:none;color:var(--accent);font-family:var(--sans);font-size:15px;padding:12px 14px 8px 0;cursor:pointer">${own.length||mine.note?'Edit my soap notes':'Add my soap notes'}</button>`;
 }
+// -- her own soap notes for an oil, with any customer comments about soap from the supplier's page --
+const SOAP_ASK=[['acc','Acceleration',['None','Slight','Moderate','Severe']],['col','Color after cure',['None','Light Tan','Tan','Brown','Dark Brown','Yellow','Orange','Pink','Purple','Green','Gray']],['ric','Ricing',['None','Slight','Moderate','Severe']],['sep','Separation',['None','Slight','Separates']]];
+let soapId=null;
+window.soapOpen=async id=>{
+  const a=ADDIN.find(x=>x.id===id);if(!a)return;soapId=id;const m=mineOf(a),sup=soapOf(a)||{},url=safeUrl(a.product_url);
+  const fld='width:100%;background:var(--bg);border:1px solid var(--line);color:var(--txt);padding:13px;border-radius:10px;font-family:var(--sans);font-size:16px';
+  $('#soapName').textContent=a.name;
+  $('#soapBody').innerHTML=SOAP_ASK.map(([k,t,o])=>`<label style="display:block;margin-bottom:14px"><span style="display:block;font-size:15px;font-weight:600;margin-bottom:6px">${t}</span><select id="sn-${k}" style="${fld}"><option value="">${sup[k]?'Supplier says: '+esc(sup[k]):'Not known'}</option>${o.map(x=>`<option${m[k]===x?' selected':''}>${x}</option>`).join('')}</select></label>`).join('')+
+    `<label style="display:block;margin-bottom:14px"><span style="display:block;font-size:15px;font-weight:600;margin-bottom:6px">Notes</span><textarea id="sn-note" rows="3" maxlength="500" style="${fld};resize:vertical">${esc(m.note||'')}</textarea></label>
+    <div style="border-top:1px solid var(--line);padding-top:14px"><div style="font-size:15px;font-weight:600">Customer comments about soap</div><div id="soapSaid" role="status" class="dim" style="font-size:15px;margin-top:8px">${url?'Looking…':'No supplier page saved.'}</div>${url?`<a href="${esc(url)}" target="_blank" rel="noopener" style="display:inline-block;color:var(--accent);padding:14px 0;font-size:15px">Read all comments on the supplier's page ↗</a>`:''}</div>`;
+  $('#soapSheet').classList.add('show');$('#soapBody').scrollTop=0;
+  if(!url)return;
+  const {data,error}=await sb.functions.invoke('fragrance-comments',{body:{addin_id:id}});
+  if(soapId!==id)return;const said=data&&data.comments;
+  $('#soapSaid').innerHTML=error||!said?'Could not read the comments. Try the supplier\'s page.':said.length?said.map(t=>`<div style="color:var(--txt);border-left:3px solid var(--line);padding:4px 0 4px 12px;margin-bottom:12px">${esc(t)}</div>`).join(''):'None of the comments I could read mention soap. The page may have more.';
+};
+window.soapClose=()=>{soapId=null;$('#soapSheet').classList.remove('show');};
+window.soapSave=async()=>{
+  const id=soapId,a=ADDIN.find(x=>x.id===id);if(!a)return;const m={};
+  SOAP_ASK.forEach(([k])=>{const v=$('#sn-'+k).value;if(v)m[k]=v;});const note=$('#sn-note').value.trim();if(note)m.note=note;
+  const btn=$('#soapSaveBtn');btn.disabled=true;
+  try{
+    const cur=await sb.from('addins').select('id,specs').eq('id',id).single();if(cur.error)throw cur.error;
+    const specs={...(cur.data.specs||{})};if(Object.keys(m).length)specs[MINE]=m;else delete specs[MINE];
+    const r=await sb.from('addins').update({specs}).eq('id',id).select('id').single();if(r.error)throw r.error;
+    a.specs=specs;document.querySelectorAll('[data-van]').forEach(e=>{if(e.dataset.van===id)e.innerHTML=vanChip(id);});soapClose();toast('Soap notes saved');
+  }catch(e){toast('Not saved: '+e.message);}finally{btn.disabled=false;}
+};
 const factsDone=a=>!!(a.specs&&a.specs[SOAP_CHECKED])||!!(vanOf(a)&&soapOf(a));
 async function vanFill(ids){
   const need=[...new Set(ids)].filter(id=>{const a=ADDIN.find(x=>x.id===id);return a&&a.product_url&&!factsDone(a)&&!vanTried.has(id);});
