@@ -1559,15 +1559,15 @@ function renderInvCards(){
       frag&&c.adding?`<div class="field" style="margin-top:14px"><label>Where is it from?</label><select id="ns-${c.id}">${['',...new Set(SUP_ALIAS.map(s=>s[0]).concat(invPool().map(a=>(a.supplier||'').trim()).filter(Boolean)))].map(s=>`<option value="${esc(s)}" ${s===(c.supplier||'')?'selected':''}>${esc(s||'Not sure')}</option>`).join('')}</select></div>
         <button type="button" class="addin-add" style="width:100%" onclick="invAddNew('${c.id}')">Add “${esc(c.name)}” to the oil list</button>`
       :`<button type="button" class="addin-add" style="width:100%;margin-top:10px" onclick="invNew('${c.id}',true)">+ Not listed, add as new</button>`;
-    const off=cardReady(c)?'':'disabled';
+    const off=cardReady(c)?'':'disabled',pk=c.pick&&itemOf(c.pick,c.cat);
     const lbl=ship?'How many':frag?'Ounces in the bottle':'Amount in the '+K.w;
     const unit=K.units.length>1?`<select id="un-${c.id}" aria-label="Unit" onchange="invUnit('${c.id}',this.value)" style="width:110px;font-size:18px">${K.units.map(u=>`<option ${u===c.unit?'selected':''}>${u}</option>`).join('')}</select>`:'';
     return `<div class="card" id="${c.id}">
       <div class="field"><label>${c.isNew?'Name':'Name heard'}${c.supplier&&!keepsSup(c.cat)?' · '+esc(c.supplier):''}</label><input value="${esc(c.isNew?titled(c.name):c.name)}" onchange="invRename('${c.id}',this.value)" autocapitalize="off" autocorrect="off"></div>
       ${hint?`<div class="warn" style="margin:0 0 10px">${hint}</div>`:''}
-      <div class="inv-opts">${opts}</div>${add}
+      ${c.list.length&&!c.isNew?'':add}
+      ${pk&&c.list.length>1&&!c.isNew?`<div style="font-size:17px;font-weight:600;margin-top:4px"><span style="color:var(--accent)">✓</span> ${esc(pk.name)}${pk.supplier&&!keepsSup(c.cat)?`<div class="dim mono" style="font-size:13px;font-weight:400;margin-top:2px">${esc(pk.supplier)}</div>`:''}</div>`:''}
       ${keepsSup(c.cat)&&(c.pick||c.isNew)?supField(c.supplier!=null?c.supplier:(itemOf(c.pick,c.cat)||{}).supplier,c.id):''}
-      ${frag&&c.pick?`<div data-van="${c.pick}">${vanChip(c.pick)}</div>`:''}
       ${ship&&c.isNew?`<div style="display:flex;gap:10px;margin-top:14px"><button type="button" class="mica-tag${c.look?'':' on'}" style="flex:1;font-family:var(--sans)" onclick="invHow('${c.id}',false)">Count them</button><button type="button" class="mica-tag${c.look?' on':''}" style="flex:1;font-family:var(--sans)" onclick="invHow('${c.id}',true)">Just eyeball it</button></div>${c.look?'<div class="dim" style="font-size:15px;margin:12px 0">No number to keep. Tap Running low when it looks low, and it goes on the restock list.</div>':`<label style="display:flex;align-items:center;gap:12px;font-size:16px;margin-top:16px"><input type="checkbox" ${c.per?'checked':''} onchange="invPer('${c.id}',this.checked)" style="width:26px;height:26px;accent-color:var(--accent)">Take one off for every shipped order</label>`}`:''}
       <div class="field" style="margin:16px 0 12px;${c.isNew&&c.look?'display:none':''}"><label>${lbl}</label><div style="display:flex;gap:10px"><input id="oz-${c.id}" type="number" inputmode="decimal" step="any" min="0" value="${esc(String(c.oz))}" placeholder="${ship?'0':c.unit}" oninput="invOz('${c.id}',this.value)" style="flex:1;min-width:0;font-family:var(--mono);font-size:22px">${unit}</div></div>
       ${cur?`<div class="dim mono" style="font-size:13px;margin-bottom:12px">Already counted: ${amt(c.cat,cur.onHand)}${ship?'':cur.left.length>1?' in '+bottleText(cur):' in 1 '+K.w}</div>`:''}
@@ -1576,9 +1576,14 @@ function renderInvCards(){
         <button type="button" class="bigbtn" id="sv-${c.id}" ${off} onclick="invSave('${c.id}',${!!cur})">${cur?(ship?'Add to it':'Add this '+K.w):'Save'}</button>
       </div>
       ${cur?`<button type="button" class="bigbtn inv-ghost" style="margin-top:10px;font-size:16px" id="ad-${c.id}" ${off} onclick="invSave('${c.id}',false)">Start over: this is ${ship?'all of it':'the only '+K.w}</button>`:''}
+      ${frag&&c.pick?`<div data-van="${c.pick}" style="margin-top:14px">${vanChip(c.pick)}</div>`:''}
+      ${opts?`<div style="margin-top:16px;border-top:1px solid var(--line);padding-top:10px">${c.list.length>1?`<div class="dim" style="font-size:14px;margin-bottom:4px">${c.pick?'All matches':'Matches'}</div>`:''}<div class="inv-opts">${opts}</div>${add}</div>`:''}
     </div>`;}).join('');
 }
-window.invPick=(id,a)=>{const c=invCard(id);c.pick=a;c.supMiss=false;renderInvCards();if(c.cat==='frag')vanFill([a]);};
+window.invPick=(id,a)=>{const c=invCard(id);c.pick=a;c.supMiss=false;renderInvCards();
+  // picked from low in the list: bring the amount and Save back into view
+  const el=document.getElementById(id);if(el&&el.getBoundingClientRect().top<70)window.scrollTo({top:window.scrollY+el.getBoundingClientRect().top-70,behavior:'smooth'});
+  if(c.cat==='frag')vanFill([a]);};
 window.invRename=(id,v)=>{const c=invCard(id),was=c.isNew;c.name=v.trim();const m=matchOils(c.name,c.supplier,c.cat);
   if(was&&!m.pick)m.isNew=true;Object.assign(c,m);shipGuess(c);if(c.isNew)c.pick=null;renderInvCards();if(c.pick&&c.cat==='frag')vanFill([c.pick]);};
 function cardBtns(c){['sv-','ad-'].forEach(p=>{const b=document.getElementById(p+c.id);if(b)b.disabled=!cardReady(c);});}
