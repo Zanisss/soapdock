@@ -438,7 +438,7 @@ async function loadAll(){
   ]);
   ING=i.data||[];REC=r.data||[];BAT=b.data||[];PUR=p.data||[];MOLD=m.data||[];ADDIN=a.data||[];
   FCOUNT=fc.data||[];
-  renderRecipeCards();renderHist();renderRecipeList();renderInvList();
+  renderRecipeCards();renderHist();renderRecipeList();renderInvList();if(ADDIN.length)invRestore();
 }
 
 document.querySelectorAll('nav.tabs button').forEach(btn=>btn.onclick=()=>{
@@ -1119,9 +1119,31 @@ async function vanFill(ids){
   document.querySelectorAll('[data-van]').forEach(e=>e.innerHTML=vanChip(e.dataset.van));
 }
 
+// -- keep her place: if the iPad reloads or replaces the page while she looks at a supplier site,
+// SoapDock comes back on Inventory with the unsaved cards still there (kept 2 hours, on this device only) --
+const KEEP='sd_inv_state', KEEP_MS=2*3600*1000;let keepReady=false;
+function invKeep(){
+  if(!keepReady)return;
+  try{localStorage.setItem(KEEP,JSON.stringify({at:Date.now(),tab:$('#v-inv').classList.contains('show'),
+    cards:invCards.map(c=>({...c,busy:false,list:c.list.map(a=>a.id)}))}));}catch(e){}
+}
+function invRestore(){
+  if(keepReady)return;
+  try{const k=JSON.parse(localStorage.getItem(KEEP)||'null');
+    if(k&&Date.now()-k.at<KEEP_MS){
+      invCards=(k.cards||[]).map(c=>({...c,list:c.list.map(id=>ADDIN.find(a=>a.id===id)).filter(Boolean)})).map(c=>({...c,pick:c.list.some(a=>a.id===c.pick)?c.pick:null}));
+      renderInvCards();
+      if(k.tab)document.querySelector('nav.tabs button[data-v="inv"]').click();
+    }}catch(e){}
+  keepReady=true;
+}
+window.addEventListener('pagehide',invKeep);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)invKeep();});
+
 const invCard=id=>invCards.find(c=>c.id===id);
 function invCurrent(addinId){return fragOnHand().find(x=>x.addin_id===addinId);}
 function renderInvCards(){
+  invKeep();
   $('#invCards').innerHTML=invCards.map(c=>{
     const cur=c.pick&&invCurrent(c.pick);
     const opts=c.list.map(a=>`<div class="mrow${c.pick===a.id?' on':''}" onclick="invPick('${c.id}','${a.id}')"><div style="min-width:0;flex:1"><div class="nm">${esc(a.name)}</div><div class="dim mono" style="font-size:12px;margin-top:2px">${esc(a.supplier||'no supplier')}${a.type==='eo'?' · essential oil':''}</div>${pageLink(a,'View page')}</div><span class="chk"><span>✓</span></span></div>`).join('');
