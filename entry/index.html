@@ -1432,6 +1432,8 @@ function vanChip(id){
   const a=ADDIN.find(x=>x.id===id);if(!a)return'';const v=vanOf(a),mine=mineOf(a),sup=soapOf(a),own=Object.keys(SOAP_KEYS).filter(k=>mine[k]),s=own.length?{...(sup||{}),...Object.fromEntries(own.map(k=>[k,mine[k]]))}:sup,busy=a.product_url&&!factsDone(a)&&(!vanTried.has(id)||vanTried.busy);
   const G='var(--good)',W='var(--warn)',B='var(--bad)',D='var(--dim)',out=[];
   let k='';const box=(t,c)=>out.push(`<span style="display:inline-block;padding:4px 10px;border-radius:20px;border:1px solid ${c};color:${c};font-size:14px;font-weight:600">${mine[k]?'✎ ':''}${esc(t)}</span>`);
+  if((a.specs||{}).Discontinued)box('Discontinued',B);
+  else if(!a.product_url&&(a.specs||{})[PAGE_LOOKED])box('Not on their site, may be discontinued',W);
   if(soapMax(a)===0)box('Not recommended for soap',B);
   if(v)box(v.txt,v.has?W:G);else box(busy?'Checking supplier…':'Vanilla not listed',D);
   const nt=x=>/not tested/i.test(x),no=x=>/^none$/i.test(x);
@@ -1476,7 +1478,19 @@ window.soapSave=async()=>{
   }catch(e){toast('Not saved: '+e.message);}finally{btn.disabled=false;}
 };
 const factsDone=a=>!!(a.specs&&a.specs[SOAP_CHECKED])||!!(vanOf(a)&&soapOf(a));
+// a fragrance she added herself: find its page at the supplier and fill in the link, scent notes, vanilla and soap results
+const PAGE_LOOKED='Page Looked For';
+async function pageFind(id,tell){
+  const a=ADDIN.find(x=>x.id===id);if(!a||a.product_url||!SUP_ALIAS.some(s=>s[0]===a.supplier))return;
+  if(tell)toast('Looking for it at '+a.supplier+'…');
+  const {data,error}=await sb.functions.invoke('fragrance-find',{body:{addin_id:id}});
+  if(error||!data||data.error){if(tell)toast('Could not reach '+a.supplier+'. It will try again next time.');return;}
+  if(data.addin){Object.assign(a,data.addin);famCache.delete(id);}
+  if(tell)toast(!data.found?'Saved. It is not on '+a.supplier+"'s site":(a.specs||{}).Discontinued?'Found it. '+a.supplier+' has discontinued it':'Found it at '+a.supplier+' and filled it in');
+  if(invOpen||invCards.length)document.querySelectorAll('[data-van]').forEach(e=>{if(e.dataset.van===id)e.innerHTML=vanChip(id);});else renderInvList();
+}
 async function vanFill(ids){
+  for(const id of new Set(ids)){const a=ADDIN.find(x=>x.id===id);if(a&&!a.product_url&&a.type==='fragrance'&&!(a.specs||{})[PAGE_LOOKED]&&!vanTried.has('p'+id)){vanTried.add('p'+id);pageFind(id);}}
   const need=[...new Set(ids)].filter(id=>{const a=ADDIN.find(x=>x.id===id);return a&&a.product_url&&!factsDone(a)&&!vanTried.has(id);});
   if(!need.length)return;need.forEach(id=>vanTried.add(id));vanTried.busy=true;
   for(let i=0;i<need.length;i+=25){
@@ -1697,7 +1711,7 @@ window.invAddNew=async id=>{ // fragrance: goes on the oil list with its supplie
   const c=invCard(id);if(c.busy||!c.name)return;c.busy=true;
   const {data,error}=await sb.from('addins').insert({type:'fragrance',name:titled(c.name),supplier:(document.getElementById('ns-'+id)||{value:c.supplier}).value||null,cost:0}).select().single();
   c.busy=false;if(error){toast('Error: '+error.message);return;}
-  ADDIN.push(data);c.list=[data,...c.list].slice(0,6);c.pick=data.id;c.adding=false;c.supMiss=false;toast('Added. Check the ounces, then Save');renderInvCards();
+  ADDIN.push(data);c.list=[data,...c.list].slice(0,6);c.pick=data.id;c.adding=false;c.supMiss=false;c.look4=true;toast('Added. Check the ounces, then Save');renderInvCards();
 };
 async function makeItem(cat,name,extra){ // new additive, mica or packaging item
   const q=isIng(cat)?sb.from('ingredients').insert({name,category:'additive',inv_group:cat==='help'?'additive':'addin',unit:'g',sap_naoh:0,buffer_pct:10,cost_per_unit:0,qty_on_hand:0,...extra})
@@ -1714,7 +1728,7 @@ window.invSave=async(id,add)=>{
   const fail=m=>{c.busy=false;toast('Not saved: '+m);renderInvCards();};
   if(asNew(c)){if(c.cat!=='frag')c.isNew=true;
     else{const r=await sb.from('addins').insert({type:'fragrance',name:titled(c.name),supplier:c.supplier||null,cost:0}).select().single();if(r.error)return fail(r.error.message);
-      ADDIN.push(r.data);c.pick=r.data.id;c.supMiss=false;}}
+      ADDIN.push(r.data);c.pick=r.data.id;c.supMiss=false;c.look4=true;}}
   if(c.isNew){const look=c.cat==='ship'&&!!c.look,r=await makeItem(c.cat,titled(c.name),{supplier:c.supplier||null,...(c.cat==='ship'?{track:look?'look':'count',per_order:!look&&c.per?1:0}:{})});if(r.error)return fail(r.error.message);
     if(look){c.busy=false;invCards=invCards.filter(x=>x.id!==id);toast('Added');renderInvCards();renderInvList();return;}
     c.pick=r.data.id;c.list=[r.data];c.isNew=false;}
@@ -1726,6 +1740,7 @@ window.invSave=async(id,add)=>{
   if(error)return fail(error.message);
   c.busy=false;FCOUNT.push(data);invCards=invCards.filter(x=>x.id!==id);
   toast('Saved: '+amt(c.cat,oz)+(bottles.length>1?' in '+bottles.length+' '+CATS[c.cat].w+'s':''));renderInvCards();renderInvList();
+  if(c.look4){vanTried.add('p'+a.id);pageFind(a.id,true);}
 };
 window.invCountOne=id=>{ // from the "not counted yet" list
   const a=itemOf(id,invCat);if(!a)return;const K=cc();
