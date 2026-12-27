@@ -1503,7 +1503,7 @@ async function pageFind(id,tell){
   if(error||!data||data.error){if(tell)toast('Could not reach '+a.supplier+'. It will try again next time.');return;}
   if(data.addin){Object.assign(a,data.addin);famCache.delete(id);}
   if(tell)toast(!data.found?'Saved. It is not on '+a.supplier+"'s site":(a.specs||{}).Discontinued?'Found it. '+a.supplier+' has discontinued it':'Found it at '+a.supplier+' and filled it in');
-  if(invOpen||invCards.length)document.querySelectorAll('[data-van]').forEach(e=>{if(e.dataset.van===id)e.innerHTML=vanChip(id);});else renderInvList();
+  if(invOpen||lastEdit||invCards.length)document.querySelectorAll('[data-van]').forEach(e=>{if(e.dataset.van===id)e.innerHTML=vanChip(id);});else renderInvList();
 }
 async function vanFill(ids){
   for(const id of new Set(ids)){const a=ADDIN.find(x=>x.id===id);if(a&&!a.product_url&&a.type==='fragrance'&&!(a.specs||{})[PAGE_LOOKED]&&!vanTried.has('p'+id)){vanTried.add('p'+id);pageFind(id);}}
@@ -1818,6 +1818,7 @@ function renderLast(){
   const frag=c.cat==='frag',out=c.onHand<=0,b='width:auto;font-size:15px;padding:11px 18px';
   box.innerHTML=`<div class="card" style="border-color:var(--accent)"><div style="display:flex;align-items:flex-start;gap:14px"><div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:600;color:var(--good)">✓ Saved</div><div style="font-size:20px;font-weight:700;line-height:1.3;margin-top:2px">${esc(c.name)}</div>${c.supplier||frag?`<div class="dim" style="font-size:15px;margin-top:2px">${esc(c.supplier||'no supplier')}</div>`:''}${bottleText(c)?`<div style="font-size:15px;margin-top:4px">${bottleText(c)}</div>`:''}</div><b class="mono" style="font-size:26px;white-space:nowrap;color:${out?'var(--bad)':'var(--txt)'}">${out?'Out':amt(c.cat,c.onHand)}</b></div>
     ${frag&&c.addin_id?`<div data-van="${c.addin_id}">${vanChip(c.addin_id)}</div>`:''}
+    ${pageLink(itemOf(c.addin_id,c.cat),'View page')}
     ${lastEdit?`<div style="margin-top:14px">${bottlePanel(c)}</div>`:`<div style="display:flex;gap:10px;margin-top:14px"><button type="button" class="bigbtn inv-ghost" style="${b}" onclick="invLastEdit()">${keepsSup(c.cat)?'Edit':'Edit amount'}</button><button type="button" class="bigbtn inv-ghost" style="${b};color:var(--bad)" onclick="invDelete('${c.id}')">Delete</button></div>`}</div>`;
 }
 window.invLastEdit=()=>{liveOpen=invOpen=null;lastEdit=true;renderInvList();const z=document.querySelectorAll('#bp .bpz');if(z.length===1)z[0].focus();};
