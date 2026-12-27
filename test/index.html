@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>SoapDock · Voice test</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+  :root{
+    --bg:#0c1015; --panel:#141a21; --panel2:#1a222b; --line:#26303b;
+    --txt:#e6edf3; --dim:#8b97a4; --accent:#34e3c0; --accent2:#2bd0af;
+    --warn:#f0a830; --bad:#ff6b6b; --good:#34e3a0; --blue:#5aa9ff; --violet:#b78bff;
+    --mono:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,monospace;
+    --sans:'IBM Plex Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+  }
+  @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap');
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+  body{background:var(--bg);color:var(--txt);font-family:var(--sans);font-size:17px;line-height:1.45;-webkit-text-size-adjust:100%}
+  header{padding:14px 18px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center}
+  header b{font-family:var(--mono);font-size:20px} header b i{color:var(--accent);font-style:normal}
+  .tag{color:var(--warn);border:1px solid var(--warn);border-radius:20px;padding:4px 12px;font-size:14px;font-weight:600}
+  .wrap{max-width:760px;margin:0 auto;padding:18px 18px 80px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:14px}
+  h2{font-size:19px;margin-bottom:6px} .dim{color:var(--dim)} .sm{font-size:15px} .mono{font-family:var(--mono)}
+  button{font-family:var(--sans);font-size:16px;font-weight:600;padding:13px 18px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);color:var(--txt);cursor:pointer}
+  button.go{background:var(--accent);color:#04110f;border:none} button:disabled{opacity:.45;cursor:default}
+  button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  input{width:100%;background:var(--bg);border:1px solid var(--line);color:var(--txt);padding:13px;border-radius:10px;font:inherit}
+  .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .mic{width:104px;height:104px;border-radius:50%;padding:0;background:var(--accent);border:none;color:#04110f;font-size:17px;margin:0 auto 12px;display:block} .mic.on{background:var(--bad)}
+  .opt{display:flex;gap:12px;align-items:center;width:100%;text-align:left;margin-top:8px;font-weight:500} .opt.on{border-color:var(--accent)}
+  .opt span{flex:1;min-width:0} .li{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid var(--line)}
+  .stat{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:14px 0} .stat b{display:block;font-family:var(--mono);font-size:26px}
+</style>
+</head>
+<body>
+<header><b>Soap<i>Dock</i></b><span class="tag">Voice test</span></header>
+<div class="wrap">
+  <div class="card" id="login" style="display:none"><h2>Sign in</h2><p class="dim sm" style="margin-bottom:12px">Same sign-in as SoapDock.</p>
+    <form id="lf"><input id="em" type="email" autocomplete="username" placeholder="Email" style="margin-bottom:10px"><input id="pw" type="password" autocomplete="current-password" placeholder="Password" style="margin-bottom:12px"><button class="go">Sign in</button></form><p id="lerr" role="alert" style="color:var(--bad);margin-top:8px"></p></div>
+  <div id="app" style="display:none">
+    <p class="dim" style="margin-bottom:14px">Practice only. Nothing here changes the real inventory.</p>
+    <div class="card"><h2>1. Jenny's own words</h2><p class="dim sm">Sends what she said while counting to Claude, and compares the answer with what she saved.</p>
+      <div class="row" style="margin-top:14px"><button class="go" id="run">Run the phrases</button><span id="prog" class="mono sm" role="status"></span></div><div id="res"></div></div>
+    <div class="card" style="text-align:center"><h2 style="text-align:left">2. Try it yourself</h2>
+      <button class="mic" id="mic">Tap to talk</button><p id="live" style="min-height:26px" role="status"></p>
+      <form id="tf" class="row" style="flex-wrap:nowrap;margin-top:8px"><input id="tx" aria-label="Type a phrase" placeholder="or type it, like: half of an 8 ounce bottle of peony" autocomplete="off"><button>Send</button></form></div>
+    <div id="ans"></div>
+    <div class="card"><div class="row" style="justify-content:space-between"><h2>Practice list</h2><button id="clr" class="sm" style="padding:8px 14px">Clear</button></div><div id="list"></div></div>
+  </div>
+</div>
+<script>
+// SoapDock voice test. Reads fragrance_counts, writes only to voice_tests (scores). It has no code that writes inventory.
+const sb=supabase.createClient("https://eureoeibnffqqupqynsl.supabase.co","eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV1cmVvZWlibmZmcXF1cHF5bnNsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODEwNDA3NzEsImV4cCI6MjA5NjYxNjc3MX0.U6NBONS7pWbw5v9cMJf2-K9u-ToS97FP7jGilg2682g");
+const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let list=[];try{list=JSON.parse(localStorage.getItem('sd_voice_test')||'[]');}catch(e){}
+const keep=()=>{try{localStorage.setItem('sd_voice_test',JSON.stringify(list));}catch(e){}};
+async function ask(text,last){const t=performance.now(),{data,error}=await sb.functions.invoke('voice-parse',{body:{text,last}});
+  if(error){let m=error.message;try{m=(await error.context.json()).error||m;}catch(e){}throw new Error(m);}if(data.error)throw new Error(data.error);data.total=Math.round(performance.now()-t);return data;}
+// -- 1. her phrases --
+const nk=s=>(s||'').toLowerCase().replace(/\(.*?\)|\*|'/g,'').replace(/&/g,'and').replace(/fragrance oil.*$/,'').replace(/[^a-z0-9]+/g,' ').trim();
+$('#run').onclick=async()=>{
+  const b=$('#run');b.disabled=true;$('#res').innerHTML='';const run=new Date().toISOString();
+  try{
+    const {data,error}=await sb.from('fragrance_counts').select('addin_id,name,supplier,oz,bottles,heard').order('created_at');if(error)throw error;
+    const P=data.filter(x=>x.heard&&!['edited amounts','marked empty','picked from list','combined'].includes(x.heard)),R=[];let done=0,stop='';
+    const one=async x=>{
+      let r;try{r=await ask(x.heard);}catch(e){try{r=await ask(x.heard);}catch(e2){r={error:e2.message};}}
+      const i=(r.items||[])[0]||{oils:[]},o=i.oils||[],top=o[0];
+      const score=r.error?'error':top&&top.id===x.addin_id?'exact':top&&nk(top.name)===nk(x.name)?'name':o.some(z=>z.id===x.addin_id)?'listed':'miss';
+      const amt=(x.bottles||[+x.oz]).map(Number).includes(i.ounces)||(i.ounces===0&&!+x.oz);
+      R.push({said:x.heard,want:{name:x.name,supplier:x.supplier,bottles:x.bottles,oz:+x.oz},got:{action:r.action,error:r.error,oils:o.map(z=>z.name+' | '+z.supplier),sure:i.sure,ounces:i.ounces,new_name:i.new_name,items:(r.items||[]).length,say:r.say,amt},score,ms:r.total||null,usage:r.usage||null,run});
+      if(r.error)stop=r.error;$('#prog').textContent=++done+' of '+P.length;};
+    await one(P[0]);if(stop)throw new Error(stop); // the first one also stores the list so the rest are quick
+    const q=P.slice(1);await Promise.all([1,2,3,4].map(async()=>{while(q.length)await one(q.shift());}));
+    const n=k=>R.filter(r=>r.score===k).length,ms=R.map(r=>r.ms).filter(Boolean).sort((a,b)=>a-b),good=n('exact')+n('name');
+    $('#res').innerHTML=`<div class="stat"><div><b>${good} of ${R.length}</b>right scent first</div><div><b>${n('listed')}</b>right one further down</div><div><b>${n('miss')+n('error')}</b>missed</div><div><b>${R.filter(r=>r.got.amt).length}</b>same amount</div><div><b>${(ms[ms.length>>1]/1000).toFixed(1)}s</b>typical wait</div></div>`+
+      R.filter(r=>!['exact','name'].includes(r.score)||!r.got.amt).map(r=>`<div class="li sm"><span>“${esc(r.said)}”<br><span class="dim">saved: ${esc(r.want.name)}, ${esc((r.want.bottles||[r.want.oz]).join(' + '))} oz</span></span><span style="text-align:right">${esc(r.got.error||(r.got.oils[0]||r.got.new_name||'nothing').split(' | ')[0])}<br><span class="dim">${r.got.ounces??'no amount'} oz</span></span></div>`).join('');
+    const s=await sb.from('voice_tests').insert(R);$('#prog').textContent=s.error?'Done, but the scores were not saved: '+s.error.message:'Done. Scores saved for Claude to read.';
+  }catch(e){$('#prog').textContent='Stopped: '+e.message;}
+  b.disabled=false;};
+// -- 2. try it --
+let cur=null;
+async function send(text){
+  text=text.trim();if(!text)return;$('#live').textContent='“'+text+'”';$('#ans').innerHTML='<div class="card dim" role="status">Thinking…</div>';
+  const L=list[0],last=L&&{name:L.name,supplier:L.supplier,ounces:L.oz};
+  try{const r=await ask(text,last);cur={r,text,items:(r.items||[]).map(i=>({...i,pick:i.sure&&i.oils[0]?0:null}))};draw();
+    sb.from('voice_tests').insert({run:'live',said:text,got:{...r,oils:undefined},score:'live',ms:r.total,usage:r.usage}).then(()=>{},()=>{});
+  }catch(e){$('#ans').innerHTML=`<div class="card" role="alert" style="color:var(--bad)">${esc(e.message)}</div>`;}}
+function draw(){const {r,items}=cur;
+  $('#ans').innerHTML=(r.say?`<div class="card">${esc(r.say)}</div>`:'')+items.map((i,k)=>`<div class="card" style="border-color:var(--accent)">${r.action==='change_last'?'<div class="sm" style="color:var(--warn);font-weight:600">Changes your last one</div>':''}
+    ${i.oils.length?i.oils.map((o,n)=>`<button class="opt${i.pick===n?' on':''}" aria-pressed="${i.pick===n}" onclick="cur.items[${k}].pick=${n};draw()"><span>${esc(o.name)}<br><span class="dim sm">${esc(o.supplier||'no supplier')}</span></span>${i.pick===n?'✓':''}</button>`).join(''):`<div style="font-size:19px;font-weight:600">${esc(i.new_name||'Not sure what that was')}</div><div class="dim sm">New to SoapDock${i.supplier?' · '+esc(i.supplier):''}</div>`}
+    <div class="row" style="margin-top:14px"><input type="number" step="any" min="0" inputmode="decimal" aria-label="Ounces" value="${i.ounces??''}" placeholder="oz" oninput="cur.items[${k}].ounces=this.value===''?null:+this.value" style="width:110px"><span class="dim">ounces</span><button class="go" style="margin-left:auto" onclick="save(${k})">Save to practice list</button></div></div>`).join('')+`<p class="dim sm" style="margin-bottom:14px">${(r.total/1000).toFixed(1)} seconds</p>`;}
+window.save=k=>{const i=cur.items[k],o=i.oils[i.pick];if(i.oils.length&&!o){alert('Pick which one first');return;}if(i.ounces==null){alert('Type the ounces first');return;}
+  const x={name:o?o.name:i.new_name||'?',supplier:o?o.supplier:i.supplier,oz:i.ounces};if(cur.r.action==='change_last'&&list.length)list[0]=x;else list.unshift(x);keep();cur.items.splice(k,1);if(cur.items.length)draw();else $('#ans').innerHTML='';show();};
+function show(){$('#list').innerHTML=list.length?list.map(x=>`<div class="li"><span>${esc(x.name)} <span class="dim sm">${esc(x.supplier||'')}</span></span><b class="mono">${x.oz} oz</b></div>`).join(''):'<p class="dim sm">Empty.</p>';}
+$('#clr').onclick=()=>{list=[];keep();show();};
+$('#tf').onsubmit=e=>{e.preventDefault();const t=$('#tx').value;$('#tx').value='';send(t);};
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;let rec=null;
+$('#mic').onclick=()=>{if(!SR){$('#live').textContent='This browser cannot listen. Use Chrome or Safari, or type it.';return;}if(rec)return;
+  let t='';const r=rec=new SR();r.lang='en-US';r.continuous=false;r.interimResults=true;r.onstart=()=>{$('#mic').classList.add('on');$('#mic').textContent='Listening';};
+  r.onresult=e=>{const x=[...e.results].map(z=>z[0].transcript).join(' ').trim();if(x){t=x;$('#live').textContent=t;}};
+  r.onerror=e=>{if(e.error!=='no-speech'&&e.error!=='aborted')$('#live').textContent='The microphone did not work ('+e.error+'). You can type it.';};
+  r.onend=()=>{rec=null;$('#mic').classList.remove('on');$('#mic').textContent='Tap to talk';if(t)send(t);};
+  try{r.start();}catch(e){rec=null;}};
+async function go(){const {data}=await sb.auth.getSession(),on=!!data.session;$('#login').style.display=on?'none':'block';$('#app').style.display=on?'block':'none';if(on)show();}
+$('#lf').onsubmit=async e=>{e.preventDefault();const {error}=await sb.auth.signInWithPassword({email:$('#em').value.trim(),password:$('#pw').value});$('#lerr').textContent=error?error.message:'';if(!error)go();};
+go();
+</script>
+</body>
+</html>
