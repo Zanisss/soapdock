@@ -1335,20 +1335,32 @@ function iosTap(){
   if(iosOld){iosWant=true;$('#invMicLbl').textContent='One moment…';return;} // Safari is still closing the last one
   delete $('#invStatus').dataset.err;$('#invText').style.borderColor='var(--line)';invStatus('');iosCue();
 }
+// The spoken word is what keeps Safari hearing, so it stays, as short as possible; the chime says "talk now".
+// ?cue=quiet tries it with the word silenced, ?cue=long brings back the full phrase, ?cue=short is normal.
+const CUES={short:['Ready.',1],long:['Okay, go ahead.',1],quiet:['Ready.',0]};
+let cueMode='short';try{const q=new URLSearchParams(location.search).get('cue');if(CUES[q])localStorage.setItem('sd_cue',q);cueMode=localStorage.getItem('sd_cue')||'short';if(!CUES[cueMode])cueMode='short';}catch(e){}
+let cueDeaf=0; // two deaf sessions close together: go back to the full phrase, which is proven
+function cueResult(ok){cueDeaf=ok?Math.max(0,cueDeaf-.25):cueDeaf+1;if(cueDeaf>=2&&cueMode!=='long'){cueMode='long';cueDeaf=0;try{localStorage.setItem('sd_cue','long');}catch(e){}}}
+let chimeCtx=null;
+function chimeReady(){try{chimeCtx=chimeCtx||new (window.AudioContext||window.webkitAudioContext)();if(chimeCtx.state!=='running')chimeCtx.resume();}catch(e){}} // has to happen inside the tap
+function chime(){try{const c=chimeCtx;if(!c||c.state!=='running')return;const t=c.currentTime+.01;
+  [[440,.16],[880,.035]].forEach(([f,v])=>{const o=c.createOscillator(),g=c.createGain();o.type='sine';o.frequency.value=f;
+    g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(v,t+.025);g.gain.exponentialRampToValueAtTime(.0005,t+.55);o.connect(g).connect(c.destination);o.start(t);o.stop(t+.6);});micMark('chime');}catch(e){}}
 function iosCue(){
-  const seq=++iosSeq;let gone=false;micEv=[];micT0=Date.now();micMark('tap');
+  chimeReady();
+  const seq=++iosSeq;let gone=false;micEv=[];micT0=Date.now();micMark('tap');micMark('mode '+cueMode);
   iosWant=false;invHeard='';invListening=iosCueing=true;micLive=false;invMicUI();$('#invMicLbl').textContent='Get ready…';
-  const go=why=>{if(gone||seq!==iosSeq)return;gone=true;clearTimeout(invTimer);micMark(why);invTimer=setTimeout(()=>{if(seq===iosSeq)iosStart(seq);},350);};
+  const go=why=>{if(gone||seq!==iosSeq)return;gone=true;clearTimeout(invTimer);micMark(why);invTimer=setTimeout(()=>{if(seq===iosSeq)iosStart(seq);},cueMode==='long'?350:100);};
   invTimer=setTimeout(()=>go('cue-timeout'),4000);
-  try{const u=iosUtter=new SpeechSynthesisUtterance('Okay, go ahead.');u.lang='en-US';u.onend=()=>go('cue-end');u.onerror=()=>go('cue-error');speechSynthesis.speak(u);}catch(e){go('no-cue');}
+  try{const u=iosUtter=new SpeechSynthesisUtterance(CUES[cueMode][0]);u.lang='en-US';u.volume=CUES[cueMode][1];u.onend=()=>go('cue-end');u.onerror=()=>go('cue-error');speechSynthesis.speak(u);}catch(e){go('no-cue');}
 }
 function iosStart(seq){
   const r=new SR();r.lang='en-US';r.continuous=false;r.interimResults=true;iosCueing=false;invRec=r;
   const cur=()=>invRec===r&&invListening;
   const quiet=()=>{if(cur()){micMark('silent');iosStuck(r);}};
-  r.onstart=()=>{micMark('start');if(!cur())return;micLive=micWorked=true;invMicUI();invStatus(cc().say);clearTimeout(invTimer);invTimer=setTimeout(quiet,15000);};
+  r.onstart=()=>{micMark('start');if(!cur())return;micLive=micWorked=true;invMicUI();chime();invStatus(cc().say);clearTimeout(invTimer);invTimer=setTimeout(quiet,15000);};
   r.onaudiostart=()=>micMark('audio');r.onspeechstart=()=>micMark('speech');
-  r.onresult=e=>{micMark('result');if(!cur())return;if(!micLive){micLive=true;invMicUI();}clearTimeout(invTimer);let t='';
+  r.onresult=e=>{micMark('result');if(!cur())return;if(!invHeard)cueResult(true);if(!micLive){micLive=true;invMicUI();}clearTimeout(invTimer);let t='';
     for(let i=0;i<e.results.length;i++){const p=e.results[i][0].transcript.trim();t=p.toLowerCase().startsWith(t.toLowerCase())?p:t+' '+p;t=t.trim();}
     if(!t)return;const more=t!==invHeard;invHeard=t;$('#invLive').textContent=t; // the last result can come back empty; keep what was heard
     if(more||!invPause){clearTimeout(invPause);invPause=setTimeout(()=>{if(cur())iosTake('pause');},saidAll(t)?PAUSE_DONE:PAUSE_MORE);}};
@@ -1368,7 +1380,7 @@ function iosTake(why){ // use what she said now, without cutting Safari off
 function iosRest(){const r=invRec;invRec=null;if(!r)return;iosOld=r;clearTimeout(iosWait);
   iosWait=setTimeout(()=>{if(iosOld!==r)return;micMark('never ended');iosOld=null;try{r.abort();}catch(e){}micLog('never ended');if(iosWant)iosCue();else invMicUI();},12000);}
 function iosStuck(r){ // started, then heard nothing at all: let go so the keyboard can have the microphone
-  invRec=null;r.onend=r.onresult=r.onerror=null;try{r.abort();}catch(e){}micLog('stuck');iosIdle();$('#invStatus').dataset.err='1';
+  invRec=null;r.onend=r.onresult=r.onerror=null;try{r.abort();}catch(e){}cueResult(false);micLog('stuck');iosIdle();$('#invStatus').dataset.err='1';
   invStatus("The iPad stopped listening. It usually comes back after about a minute. Until then, tap the box below and type it, or use the keyboard's microphone.",true);$('#invText').style.borderColor='var(--accent)';
 }
 function iosLeave(){ // leaving the screen
