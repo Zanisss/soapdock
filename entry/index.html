@@ -1210,7 +1210,8 @@ function bottlePanel(c){
   return `<div id="bp" style="flex-basis:100%;border-top:1px solid var(--line);padding-top:14px">
     ${many?'<div class="dim" style="font-size:14px;margin-bottom:10px">Tick the bottles you poured together, or fix an amount. Set a bottle to 0 when it is empty.</div>':''}
     ${b.map((x,i)=>`<div style="display:flex;align-items:center;gap:12px;margin-bottom:10px">${many?`<input type="checkbox" class="bpc" aria-label="Bottle ${i+1}" ${b.length===2?'checked':''} style="width:28px;height:28px;accent-color:var(--accent)">`:''}<span style="flex:1;font-size:16px">Bottle${many?' '+(i+1):''}</span><input class="bpz" type="number" inputmode="decimal" step="0.1" min="0" value="${x}" aria-label="Ounces in bottle ${i+1}" style="width:96px;text-align:right;background:var(--bg);border:1px solid var(--line);color:var(--txt);padding:12px;border-radius:9px;font-family:var(--mono)"><span class="dim">oz</span></div>`).join('')}
-    <div class="${many?'row2':''}" style="margin-top:14px">${many?`<button type="button" class="bigbtn" style="font-size:16px" onclick="invPour('${c.id}',true)">Combine ticked</button>`:''}<button type="button" class="bigbtn inv-ghost" style="font-size:16px" onclick="invPour('${c.id}',false)">Save amounts</button></div></div>`;
+    <div class="${many?'row2':''}" style="margin-top:14px">${many?`<button type="button" class="bigbtn" style="font-size:16px" onclick="invPour('${c.id}',true)">Combine ticked</button>`:''}<button type="button" class="bigbtn inv-ghost" style="font-size:16px" onclick="invPour('${c.id}',false)">Save ${many?'amounts':'amount'}</button></div>
+    <button type="button" class="bigbtn inv-ghost" style="font-size:16px;margin-top:10px;color:var(--dim)" onclick="invBottles('${c.id}')">Cancel, change nothing</button></div>`;
 }
 window.invPour=async(id,merge)=>{
   const c=FCOUNT.find(x=>x.id===id);if(!c||c.busy)return;
@@ -1225,8 +1226,17 @@ window.invPour=async(id,merge)=>{
   c.busy=false;if(error){toast('Not saved: '+error.message);return;}
   FCOUNT.push(data);invOpen=null;toast(merge?'Combined: '+oz+' oz total':'Saved: '+oz+' oz');renderInvCards();renderInvList();
 };
+window.invEmpty=async id=>{ // used up: stays on the list at 0 and shows under Restock
+  const c=fragOnHand().find(x=>x.id===id);if(!c||c.busy)return;
+  if(!confirm((c.left.length>1?'Are all '+c.left.length+' bottles of '+c.name+' empty?':'Is '+c.name+' empty?')+' It stays on your list at 0 oz and goes on the restock list.'))return;
+  const {data,error}=await sb.from('fragrance_counts').insert({addin_id:c.addin_id,name:c.name,supplier:c.supplier,oz:0,bottles:[],heard:'marked empty'}).select().single();
+  if(error){toast('Not saved: '+error.message);return;}
+  FCOUNT.push(data);invOpen=null;toast('Marked empty');renderInvCards();renderInvList();
+};
 window.invUndo=async id=>{
-  const c=FCOUNT.find(x=>x.id===id);if(!c||!confirm('Undo the last change to '+c.name+'?'))return;
+  const c=FCOUNT.find(x=>x.id===id);if(!c)return;
+  const before=FCOUNT.filter(x=>x.id!==id&&countKey(x)===countKey(c)).sort((x,y)=>y.created_at.localeCompare(x.created_at))[0];
+  if(!confirm(before?'Undo the last change to '+c.name+'? It goes back to the '+num(before.oz)+' oz you had saved before.':'Undo this count? '+c.name+' comes off your list, as if you never counted it.'))return;
   const {error}=await sb.from('fragrance_counts').delete().eq('id',id);
   if(error){toast('Error: '+error.message);return;}
   FCOUNT=FCOUNT.filter(x=>x.id!==id);renderInvCards();renderInvList();
@@ -1238,7 +1248,7 @@ function renderInvList(){
   $('#invCount').textContent=all.length?'· '+all.length:'';
   $('#invSearch').style.display=all.length>6?'block':'none';
   $('#invEmpty').style.display=all.length?'none':'block';
-  $('#invList').innerHTML=list.map(c=>`<div class="hist-card" style="display:flex;flex-wrap:wrap;align-items:center;gap:12px"><div style="flex:1;min-width:0"><div class="nm">${esc(c.name)}</div><div class="meta">${esc(c.supplier||'no supplier')} · counted ${new Date(c.created_at).toLocaleDateString()}${c.used?' · '+r2(c.used)+' oz used since':''}</div>${bottleText(c)?`<div style="font-size:15px;margin-top:6px">${bottleText(c)}</div>`:''}${c.addin_id?`<div data-van="${c.addin_id}">${vanChip(c.addin_id)}</div>`:''}${pageLink(ADDIN.find(x=>x.id===c.addin_id),'View page')}</div><b class="mono" style="font-size:18px;white-space:nowrap;color:${c.onHand<=rsMax?'var(--warn)':'var(--accent)'}">${c.onHand} oz</b><span onclick="invUndo('${c.id}')" role="button" aria-label="Undo last change" style="color:var(--dim);font-size:22px;padding:6px;cursor:pointer">×</span>${invOpen===c.id?bottlePanel(c):`<button type="button" class="bigbtn inv-ghost" style="flex-basis:100%;font-size:15px;padding:12px" onclick="invBottles('${c.id}')">${c.left.length>1?'Combine or edit bottles':'Edit amount'}</button>`}</div>`).join('');
+  $('#invList').innerHTML=list.map(c=>`<div class="hist-card" style="display:flex;flex-wrap:wrap;align-items:center;gap:12px"><div style="flex:1;min-width:0"><div class="nm">${esc(c.name)}</div><div class="meta">${esc(c.supplier||'no supplier')} · counted ${new Date(c.created_at).toLocaleDateString()}${c.used?' · '+r2(c.used)+' oz used since':''}</div>${bottleText(c)?`<div style="font-size:15px;margin-top:6px">${bottleText(c)}</div>`:''}${c.addin_id?`<div data-van="${c.addin_id}">${vanChip(c.addin_id)}</div>`:''}${pageLink(ADDIN.find(x=>x.id===c.addin_id),'View page')}</div><b class="mono" style="font-size:18px;white-space:nowrap;color:${c.onHand<=rsMax?'var(--warn)':'var(--accent)'}">${c.onHand} oz</b>${invOpen===c.id?bottlePanel(c):`<div style="flex-basis:100%;display:flex;gap:8px"><button type="button" class="bigbtn inv-ghost" style="flex:2;font-size:15px;padding:12px 6px" onclick="invBottles('${c.id}')">${c.left.length>1?'Combine or edit':'Edit amount'}</button>${c.onHand>0?`<button type="button" class="bigbtn inv-ghost" style="flex:1;font-size:15px;padding:12px 6px;color:var(--warn)" onclick="invEmpty('${c.id}')">Empty</button>`:''}<button type="button" class="bigbtn inv-ghost" style="flex:1;font-size:15px;padding:12px 6px;color:var(--dim)" onclick="invUndo('${c.id}')">Undo</button></div>`}</div>`).join('');
 }
 $('#invSearch').addEventListener('input',renderInvList);
 
