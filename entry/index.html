@@ -1818,8 +1818,25 @@ function renderLast(){
   const frag=c.cat==='frag',out=c.onHand<=0,b='width:auto;font-size:15px;padding:11px 18px';
   box.innerHTML=`<div class="card" style="border-color:var(--accent)"><div style="display:flex;align-items:flex-start;gap:14px"><div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:600;color:var(--good)">✓ Saved</div><div style="font-size:20px;font-weight:700;line-height:1.3;margin-top:2px">${esc(c.name)}</div>${c.supplier||frag?`<div class="dim" style="font-size:15px;margin-top:2px">${esc(c.supplier||'no supplier')}</div>`:''}${bottleText(c)?`<div style="font-size:15px;margin-top:4px">${bottleText(c)}</div>`:''}</div><b class="mono" style="font-size:26px;white-space:nowrap;color:${out?'var(--bad)':'var(--txt)'}">${out?'Out':amt(c.cat,c.onHand)}</b></div>
     ${frag&&c.addin_id?`<div data-van="${c.addin_id}">${vanChip(c.addin_id)}</div>`:''}
+    ${frag&&c.addin_id?`<div data-price="${c.addin_id}">${priceHTML(c.addin_id)}</div>`:''}
     ${pageLink(itemOf(c.addin_id,c.cat),'View page')}
     ${lastEdit?`<div style="margin-top:14px">${bottlePanel(c)}</div>`:`<div style="display:flex;gap:10px;margin-top:14px"><button type="button" class="bigbtn inv-ghost" style="${b}" onclick="invLastEdit()">${keepsSup(c.cat)?'Edit':'Edit amount'}</button><button type="button" class="bigbtn inv-ghost" style="${b};color:var(--bad)" onclick="invDelete('${c.id}')">Delete</button></div>`}</div>`;
+}
+// today's price on the saved card. The card shows at once; the price drops in when the supplier answers
+const priceAsked=new Set();
+function priceHTML(id){
+  const a=itemOf(id,'frag');if(!a||!a.product_url)return'';
+  if(!priceAsked.has(id)&&!rsLive[id]){priceAsked.add(id);setTimeout(()=>priceGet(id),0);}
+  const l=rsLive[id],note=t=>`<div class="dim" style="font-size:15px;margin-top:10px">${esc(t)}</div>`;
+  if(!l)return note("Checking today's price…");
+  if(!l.ok||!(l.sizes||[]).length)return note((a.specs||{}).Discontinued?'No longer sold':'No price found today');
+  return `<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:8px"><div class="dim" style="font-size:14px">Price today</div>${fragPrice({addin_id:id},a)}</div>`;
+}
+async function priceGet(id){
+  let r=null;try{const {data}=await sb.functions.invoke('fragrance-price',{body:{addin_ids:[id]}});r=((data&&data.results)||[])[0];}catch(e){}
+  rsLive[id]=r||{ok:false,error:'Could not reach the supplier'};
+  document.querySelectorAll('[data-price]').forEach(e=>{if(e.dataset.price===id)e.innerHTML=priceHTML(id);});
+  if(!r){delete rsLive[id];priceAsked.delete(id);} // try again next time it is shown
 }
 window.invLastEdit=()=>{liveOpen=invOpen=null;lastEdit=true;renderInvList();const z=document.querySelectorAll('#bp .bpz');if(z.length===1)z[0].focus();};
 window.invBottles=id=>{if(lastEdit){lastEdit=false;renderInvList();return;}invOpen=invOpen===id?null:id;renderInvList();
