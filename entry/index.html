@@ -1259,6 +1259,7 @@ function micDrop(){ // let go of the microphone completely
   clearTimeout(invTimer);clearTimeout(invPause);invPause=null;const r=invRec;invRec=null;
   if(r){r.onstart=r.onaudiostart=r.onresult=r.onerror=r.onend=null;try{r.abort();}catch(e){}}}
 function invFinish(){
+  if(IOS){iosLeave();return;}
   if(!invListening)return;micDrop();
   invListening=micLive=micStopping=false;invMicUI();
   const t=invHeard.trim();invHeard='';$('#invLive').textContent='';
@@ -1298,6 +1299,7 @@ function micStart(){
 }
 $('#invMic').onclick=()=>{
   if(!SR){invStatus("This browser can't listen directly. Tap the box below and use the microphone on the keyboard.",true);$('#invText').focus();return;}
+  if(IOS){iosTap();return;}
   if(invListening&&micLive){micStop();return;} // tapping still ends it right away
   delete $('#invStatus').dataset.err;$('#invText').style.borderColor='var(--line)';$('#invLive').textContent='';
   micTry=0;invStatus('');micStart(); // also the way out if it is stuck on Starting
@@ -1305,6 +1307,60 @@ $('#invMic').onclick=()=>{
 // a session left open by a reload or by switching apps can block the next one
 window.addEventListener('pagehide',invFinish);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)invFinish();});
+// -- iPad and iPhone --
+// Safari there goes deaf for a minute or two once a listening session has been cut short with stop() or abort(), and reloading
+// doesn't help (webkit.org bug 321436). What works: speak a short phrase, start as it ends, and let every session end by itself.
+// So the words are taken when she pauses, while Safari closes the session in its own time.
+const IOS=/iPad|iPhone|iPod/.test(navigator.userAgent)||(/Macintosh/.test(navigator.userAgent)&&navigator.maxTouchPoints>1);
+let iosSeq=0, iosOld=null, iosWant=false, iosWait=null, iosCueing=false, iosUtter=null, micEv=[], micT0=0;
+const micMark=e=>{if(micEv.length<60)micEv.push([Date.now()-micT0,e]);};
+function micLog(outcome){const events=micEv;micEv=[];if(!events.length)return; // timings only: no audio, no words
+  try{sb.from('mic_log').insert({outcome,events,device:navigator.userAgent.slice(0,200)+(navigator.standalone?' [home screen]':'')}).then(()=>{},()=>{});}catch(e){}}
+function iosIdle(){clearTimeout(invTimer);clearTimeout(invPause);invPause=null;invListening=micLive=iosCueing=false;invMicUI();$('#invLive').textContent='';}
+function iosTap(){
+  if(invListening){if(invHeard.trim())iosTake('tap');return;}
+  if(iosOld){iosWant=true;$('#invMicLbl').textContent='One moment…';return;} // Safari is still closing the last one
+  delete $('#invStatus').dataset.err;$('#invText').style.borderColor='var(--line)';invStatus('');iosCue();
+}
+function iosCue(){
+  const seq=++iosSeq;let gone=false;micEv=[];micT0=Date.now();micMark('tap');
+  iosWant=false;invHeard='';invListening=iosCueing=true;micLive=false;invMicUI();$('#invMicLbl').textContent='Get ready…';
+  const go=why=>{if(gone||seq!==iosSeq)return;gone=true;clearTimeout(invTimer);micMark(why);invTimer=setTimeout(()=>{if(seq===iosSeq)iosStart(seq);},350);};
+  invTimer=setTimeout(()=>go('cue-timeout'),4000);
+  try{const u=iosUtter=new SpeechSynthesisUtterance('Okay, go ahead.');u.lang='en-US';u.onend=()=>go('cue-end');u.onerror=()=>go('cue-error');speechSynthesis.speak(u);}catch(e){go('no-cue');}
+}
+function iosStart(seq){
+  const r=new SR();r.lang='en-US';r.continuous=false;r.interimResults=true;iosCueing=false;invRec=r;
+  const cur=()=>invRec===r&&invListening;
+  const quiet=()=>{if(cur()){micMark('silent');iosStuck(r);}};
+  r.onstart=()=>{micMark('start');if(!cur())return;micLive=micWorked=true;invMicUI();invStatus(cc().say);clearTimeout(invTimer);invTimer=setTimeout(quiet,15000);};
+  r.onaudiostart=()=>micMark('audio');r.onspeechstart=()=>micMark('speech');
+  r.onresult=e=>{micMark('result');if(!cur())return;if(!micLive){micLive=true;invMicUI();}clearTimeout(invTimer);let t='';
+    for(let i=0;i<e.results.length;i++){const p=e.results[i][0].transcript.trim();t=p.toLowerCase().startsWith(t.toLowerCase())?p:t+' '+p;t=t.trim();}
+    if(!t)return;const more=t!==invHeard;invHeard=t;$('#invLive').textContent=t; // the last result can come back empty; keep what was heard
+    if(more||!invPause){clearTimeout(invPause);invPause=setTimeout(()=>{if(cur())iosTake('pause');},saidAll(t)?PAUSE_DONE:PAUSE_MORE);}};
+  r.onerror=e=>{micMark('error '+e.error);if(!cur())return;
+    if(e.error==='service-not-allowed'||e.error==='not-allowed'){invRec=null;micLog(e.error);iosIdle();$('#invStatus').dataset.err='1';
+      invStatus(e.error==='not-allowed'?'The microphone is blocked. Allow it for this site in Safari, then tap again.':'Listening is turned off on this iPad. Turn on Siri and Dictation in Settings, and open this page in Safari.',true);}};
+  r.onend=()=>{micMark('end');clearTimeout(iosWait);
+    if(iosOld===r){iosOld=null;micLog('ok');if(iosWant)iosCue();return;}
+    if(!cur())return;invRec=null;const t=invHeard.trim();invHeard='';iosIdle();micLog(t?'ok':'nothing heard');
+    if(t)invTake(t);else invStatus("Didn't hear anything. Tap and try again.");};
+  try{r.start();}catch(e){micMark('threw '+e.name);invRec=null;micLog('threw');iosIdle();invStatus('Could not start listening. Try again.',true);return;}
+  invTimer=setTimeout(()=>{if(!cur()||micLive)return;invStatus('Waiting for the microphone. If the iPad is asking, tap Allow.');invTimer=setTimeout(quiet,20000);},4000);
+}
+function iosTake(why){ // use what she said now, without cutting Safari off
+  const t=invHeard.trim();invHeard='';micMark('take '+why);iosRest();iosIdle();if(t)invTake(t);
+}
+function iosRest(){const r=invRec;invRec=null;if(!r)return;iosOld=r;clearTimeout(iosWait);
+  iosWait=setTimeout(()=>{if(iosOld!==r)return;micMark('never ended');iosOld=null;try{r.abort();}catch(e){}micLog('never ended');if(iosWant)iosCue();else invMicUI();},12000);}
+function iosStuck(r){ // started, then heard nothing at all: let go so the keyboard can have the microphone
+  invRec=null;r.onend=r.onresult=r.onerror=null;try{r.abort();}catch(e){}micLog('stuck');iosIdle();$('#invStatus').dataset.err='1';
+  invStatus("The iPad stopped listening. It usually comes back after about a minute. Until then, tap the box below and type it, or use the keyboard's microphone.",true);$('#invText').style.borderColor='var(--accent)';
+}
+function iosLeave(){ // leaving the screen
+  if(!invListening)return;const t=invHeard.trim();iosSeq++;invHeard='';if(invRec)iosRest();else micLog('left');iosWant=false;iosIdle();if(t)invTake(t);
+}
 const newCardId=()=>'c'+Math.random().toString(36).slice(2);
 // every place she buys from: the four fragrance suppliers, plus any vendor already in SoapDock
 function supNames(){return [...new Set(SUP_ALIAS.map(s=>s[0]).concat([...PUR.map(p=>p.vendor),...PLIST.map(p=>p.supplier),...ING.map(i=>i.supplier),...SUPPLY.map(i=>i.supplier)].map(x=>(x||'').trim()).filter(Boolean)))].sort((a,b)=>a.localeCompare(b));}
@@ -1330,11 +1386,15 @@ function invTake(text){
   if(cat==='ship'&&got.length){const e=lookItems().find(a=>smallScore(invKey(got[0].name),a.name)>=.8);
     if(e){invStatus(e.name+' is an eyeball item. Tap Running low next to it when it gets low.');const h=$('#invLook');if(h.firstElementChild)h.firstElementChild.scrollIntoView({block:'center',behavior:'smooth'});return;}}
   if(!got.length){invStatus('Heard “'+text+'” but no name. Try again.',true);return;}
+  const fresh=[];
   got.forEach(g=>{
     if(cat!=='frag'){const m=g.name.match(/^(.+?)\s+from\s+(.+)$/);if(m){g.name=m[1];if(!g.supplier&&got.length===1)g.supplier=titled(m[2]);}if(!g.supplier&&got.length===1)g.supplier=ven;}
     let unit=g.unit||K.def||K.units[0],a=g.amt;
     if(a!=null&&!K.units.includes(unit)){a=r2(a*UO[unit]);unit='oz';}
-    invCards.push({id:newCardId(),cat,heard:text,name:g.name,supplier:g.supplier,oz:a==null?'':a,unit,...matchOils(g.name,g.supplier,cat)});shipGuess(invCards[invCards.length-1]);});
+    fresh.push({id:newCardId(),cat,heard:text,name:g.name,supplier:g.supplier,oz:a==null?'':a,unit,...matchOils(g.name,g.supplier,cat)});shipGuess(fresh[fresh.length-1]);});
+  // the newest goes on top. A leftover card goes away if it couldn't be saved as it was, or if this is the same thing said again; the rest wait below
+  const again=c=>fresh.some(f=>f.pick?f.pick===c.pick:invKey(f.name)===invKey(c.name));
+  invCards=fresh.concat(invCards.filter(c=>c.cat!==cat||((c.isNew||c.list.length)&&(c.oz!==''||c.look)&&!again(c))).map(c=>c.cat===cat?{...c,old:true}:c));
   invStatus('Heard: “'+text+'”');renderInvCards();vanFill(invCards.filter(c=>c.cat==='frag').map(c=>c.pick).filter(Boolean));
   setTimeout(()=>{const c=$('#invCards');if(c.firstElementChild)c.firstElementChild.scrollIntoView({block:'nearest',behavior:'smooth'});},50);
 }
@@ -1586,7 +1646,7 @@ async function shipSync(){
 // -- cards --
 function renderInvCards(){
   invKeep();
-  $('#invCards').innerHTML=invCards.filter(c=>c.cat===invCat).map(c=>{
+  $('#invCards').innerHTML=invCards.filter(c=>c.cat===invCat).map((c,i,all)=>{
     const K=CATS[c.cat],frag=c.cat==='frag',ship=!!K.each,cur=c.pick&&invCurrent(c.pick,c.cat);
     const opts=c.isNew?'':c.list.map(a=>`<div class="mrow${c.pick===a.id?' on':''}" onclick="invPick('${c.id}','${a.id}')"><div style="min-width:0;flex:1"><div class="nm">${esc(a.name)}</div>${frag||a.supplier?`<div class="dim mono" style="font-size:12px;margin-top:2px">${esc(a.supplier||'no supplier')}${a.type==='eo'?' · essential oil':''}</div>`:''}${pageLink(a,'View page')}</div><span class="chk"><span>✓</span></span></div>`).join('');
     const hint=c.isNew?`New item. Check the name, then save.`:c.supMiss&&c.list.length?`No close match from ${esc(c.supplier)}. Pick one of these, or add it as new.`:!c.list.length?(c.cat==='oils'?'SoapDock does not have this oil. Fix the name, or add it on the desktop under On Hand, because lye amounts depend on its details.':'Nothing close in the list. Fix the name, or add it as new.'):!c.pick?'Which one is it?':'';
@@ -1597,7 +1657,7 @@ function renderInvCards(){
     const off=cardReady(c)?'':'disabled',pk=c.pick&&itemOf(c.pick,c.cat);
     const lbl=ship?'How many':frag?'Ounces in the bottle':'Amount in the '+K.w;
     const unit=K.units.length>1?`<select id="un-${c.id}" aria-label="Unit" onchange="invUnit('${c.id}',this.value)" style="width:110px;font-size:18px">${K.units.map(u=>`<option ${u===c.unit?'selected':''}>${u}</option>`).join('')}</select>`:'';
-    return `<div class="card" id="${c.id}">
+    return `${c.old&&i&&!all[i-1].old?'<h2 class="sec" style="margin-top:22px">Not saved yet</h2>':''}<div class="card" id="${c.id}">
       <div class="field"><label>${c.isNew?'Name':'Name heard'}${c.supplier&&!keepsSup(c.cat)?' · '+esc(c.supplier):''}</label><input value="${esc(c.isNew?titled(c.name):c.name)}" onchange="invRename('${c.id}',this.value)" autocapitalize="off" autocorrect="off"></div>
       ${hint?`<div class="warn" style="margin:0 0 10px">${hint}</div>`:''}
       ${c.list.length&&!c.isNew?'':add}
