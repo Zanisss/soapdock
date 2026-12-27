@@ -159,7 +159,7 @@
 </div>
 
 <div id="app">
-  <div style="background:var(--warn);color:#1a1200;text-align:center;font-weight:700;font-size:15px;padding:9px 14px">Practice copy with Claude. Nothing here changes the real inventory. Reload to start over.</div>
+  <div style="background:var(--warn);color:#1a1200;text-align:center;font-weight:700;font-size:15px;padding:9px 14px">Practice copy. Nothing here changes the real inventory. Reload to start over.</div>
   <header>
     <div class="logo">Soap<b>Dock</b></div>
     <div class="who"><span class="themes" id="themeDots" style="display:inline-flex;gap:9px;vertical-align:middle;margin-right:10px"></span><span id="whoEmail"></span> · <span id="logout" style="color:var(--accent);cursor:pointer">log out</span></div>
@@ -357,6 +357,7 @@ function ptFrom(t){
   q.single=q.maybeSingle=()=>{one=true;return q;};
   q.insert=v=>{op='insert';val=v;return q;};q.update=v=>{op='update';val=v;return q;};q.upsert=(v,o)=>{op='upsert';val=v;conf=((o&&o.onConflict)||(t==='user_prefs'?'user_id':'id')).split(',');return q;};q.delete=()=>{op='delete';return q;};
   q.then=(ok,no)=>(async()=>{try{
+    if(t==='voice_tests'&&op==='insert'){realSb.from(t).insert({...val,run:'copy'}).then(()=>{},()=>{});return{data:null,error:null};}
     if(t==='mic_log'&&op==='insert'){realSb.from(t).insert({...val,outcome:'practice: '+val.outcome}).then(()=>{},()=>{});return{data:null,error:null};} // microphone timings only
     const all=await ptLoad(t);let r;
     if(op==='insert'){r=[].concat(val).map(v=>({id:ptId(),created_at:new Date().toISOString(),...v}));all.push(...r);}
@@ -1450,14 +1451,15 @@ function supField(cur,card){const L=supNames();if(cur&&!L.includes(cur))L.push(c
   return `<div class="field" style="margin:14px 0 0"><label>Supplier</label><select aria-label="Supplier" ${card?'':'id="bpSup"'} onchange="supPick(this,'${card||''}')">${['',...L].map(x=>`<option value="${esc(x)}" ${x===(cur||'')?'selected':''}>${esc(x||'Not sure')}</option>`).join('')}<option value="__">Other…</option></select><input aria-label="Supplier name" ${card?'':'id="bpSupO"'} placeholder="Supplier name" style="display:none;margin-top:8px" ${card?`onchange="invCard('${card}').supplier=this.value.trim();invKeep()"`:''}></div>`;}
 window.supPick=(el,card)=>{const o=el.value==='__',box=el.nextElementSibling;box.style.display=o?'block':'none';if(o)box.focus();if(card){invCard(card).supplier=o?box.value.trim():el.value;invKeep();}};
 const keepsSup=cat=>isIng(cat)||cat==='ship'; // these hold one supplier each; fragrances and micas come from the catalog with theirs
+// -- Claude helps with whole sentences, corrections, and names nothing is close to. Plain counting never waits for it, and if it can't be reached the card comes up the usual way --
 const AI_FIX=/^(?:no|nope|wait|actually|correction|oops|sorry|scratch|change)\b|\bmake (?:that|it)\b|\bi meant\b|\binstead\b|\bonly (?:got|have)\b/i;
 const AI_TALK=/\b(?:i've|i have|we've|we have|i got|there's|there is|this is|these are|about|bottle|half of|quarter of|left|almost|nearly|maybe|little)\b/i;
 function aiWanted(text){
   if(AI_FIX.test(text)||AI_TALK.test(text)||text.trim().split(/\s+/).length>11)return true;
   const got=parseSpeech(text);if(!got.length)return true;
-  return got.some(g=>{const m=matchOils(g.name,g.supplier,'frag');return !m.list.length||m.supMiss||(!m.pick&&nameScore(invKey(g.name),invKey(m.list[0].name))<.8);});
+  return got.some(g=>{const m=matchOils(g.name,g.supplier,'frag');return !m.list.length||(!m.pick&&nameScore(invKey(g.name),invKey(m.list[0].name))<.8);});
 }
-let aiSeq=0,lastUndo=null,aiAsk=null;
+let lastUndo=null,aiAsk=null;
 // "4 ounces" right after "What size is the bottle?" is the answer, not a new amount: read both phrases together
 function aiAnswer(text){
   const q=aiAsk;aiAsk=null;if(!q||Date.now()-q.at>90000||!invCards.some(c=>q.ids.includes(c.id)))return null;
@@ -1471,21 +1473,25 @@ function aiLast(){
   const b=Array.isArray(r.bottles)&&r.bottles.length?r.bottles:[r.oz];return{row:r,name:r.name,supplier:r.supplier,ounces:num(b[b.length-1])};
 }
 async function aiTake(text){
-  const seq=++aiSeq,last=aiLast(),t0=Date.now();invStatus('“'+text+'” Working it out…');
+  let last=aiLast();const t0=Date.now();invStatus('“'+text+'” Working it out…');
   let r=null;try{const x=await Promise.race([sb.functions.invoke('voice-parse',{body:{text,mode:'think',last:last&&{name:last.name,supplier:last.supplier,ounces:last.ounces}}}),new Promise(z=>setTimeout(()=>z({error:{message:'slow'}}),7000))]);if(!x.error&&x.data&&!x.data.error)r=x.data;}catch(e){}
-  if(seq!==aiSeq||invCat!=='frag')return;
-  const note=o=>{realSb.from('voice_tests').insert({run:'copy',said:text,got:o,score:'live',ms:Date.now()-t0,usage:r&&r.usage}).then(()=>{},()=>{});};
-  if(!r||!(r.items||[]).length){note({fallback:true,say:r&&r.say});if(r&&r.say&&r.action==='unclear'){invStatus(r.say);return;}invTakePlain(text);return;}
+  // she may have saved or thrown away that card, or said something else, while Claude was thinking
+  if(last&&last.card&&!invCards.includes(last.card)){const l=aiLast();last=l&&l.row&&l.name===last.name?l:null;}
+  if(last&&last.row){const l=onHandOf('frag').find(x=>countKey(x)===countKey(last.row));last=l&&l.id===last.row.id?last:null;}
+  const note=o=>{try{sb.from('voice_tests').insert({run:'app',said:text,got:o,score:'live',ms:Date.now()-t0,usage:r&&r.usage}).then(()=>{},()=>{});}catch(e){}}; // a log for tuning; it never gets in the way
+  if(!r||!(r.items||[]).length){note({fallback:true,say:r&&r.say});if(r&&r.say){invStatus(r.say);return;}invTakePlain(text,'frag');return;}
   note({action:r.action,items:r.items.map(i=>({...i,oils:i.oils.map(o=>o.name+' | '+o.supplier)}))});
   const toAdd=o=>ADDIN.find(a=>a.id===o.id);
+  r.items.forEach(i=>{if(i.supplier)i.supplier=saidVendor(speechNorm(i.supplier)).supplier||takeSupplier(speechNorm(i.supplier)).supplier||i.supplier;});
   if(r.action==='change_last'&&last&&r.items.length===1){
     const i=r.items[0],same=i.oils.find(o=>o.name===last.name&&o.supplier===(i.supplier||last.supplier)),o=same||(i.sure&&i.oils[0]),a=o&&toAdd(o),oz=i.ounces!=null?i.ounces:last.ounces;
     if(a&&oz!=null){
       if(last.card){const c=last.card;Object.assign(c,{name:a.name,supplier:a.supplier,pick:a.id,list:[a,...c.list.filter(x=>x.id!==a.id)],oz,guess:!!i.guessed,unit:'oz',supMiss:false,isNew:false});invStatus('Changed: '+a.name+', '+oz+' oz. Tap Save if that is right.');renderInvCards();return;}
       await aiChange(last,a,oz,text);return;}
   }
+  if(r.action==='change_last'&&!last&&!r.items.some(i=>i.oils.length||i.new_name)){invStatus('Heard “'+text+'” but not which oil. Say the name and the amount.');return;}
   const fresh=r.items.map(i=>{let list=i.oils.map(toAdd).filter(Boolean);const n=list[0];if(!n&&i.new_name)list=matchOils(i.new_name,i.supplier,'frag').list; // nothing fits: still show the nearest ones
-    return{id:newCardId(),cat:'frag',heard:text,name:n?n.name:i.new_name||text,supplier:i.supplier,oz:i.ounces==null?'':i.ounces,guess:!!i.guessed,unit:'oz',list,pick:i.sure&&n?n.id:null,supMiss:!!(i.supplier&&n&&!list.some(x=>x.supplier===i.supplier)),isNew:false};});
+    return{id:newCardId(),cat:'frag',heard:text,name:n?n.name:i.new_name||text,supplier:i.supplier,oz:i.ounces==null?'':i.ounces,guess:!!i.guessed,unit:'oz',list,pick:i.sure&&n?n.id:null,supMiss:!n||!!(i.supplier&&!list.some(x=>x.supplier===i.supplier)),isNew:false};});
   flyClose();document.querySelectorAll('.lrow.on').forEach(e=>e.classList.remove('on'));placeCards(fresh,text,'frag');
   if(r.say&&fresh.some(c=>c.oz==='')){invStatus(r.say);aiAsk={text,ids:fresh.map(c=>c.id),at:Date.now()};}
 }
@@ -1496,7 +1502,8 @@ async function aiChange(last,a,oz,text){ // correct something already saved, wit
     if(a.id===r.addin_id)await put(a,oz>0?[...had,oz]:had);
     else{ // it was a different oil: take it off the wrong one first
       const old=itemOf(r.addin_id,'frag');
-      if(had.length&&old)await put(old,had);else{const rows=FCOUNT.filter(x=>countKey(x)===countKey(r));for(const x of rows){const d=await sb.from('fragrance_counts').delete().eq('id',x.id);if(d.error)throw d.error;removed.push(x);}FCOUNT=FCOUNT.filter(x=>!rows.includes(x));}
+      if(had.length&&old)await put(old,had);else{const rows=FCOUNT.filter(x=>countKey(x)===countKey(r)&&localDay(x.created_at)===localDay(new Date())); // only today's: an earlier count of that oil comes back
+        for(const x of rows){const d=await sb.from('fragrance_counts').delete().eq('id',x.id);if(d.error)throw d.error;removed.push(x);}FCOUNT=FCOUNT.filter(x=>!rows.includes(x));}
       const cur=invCurrent(a.id,'frag');await new Promise(z=>setTimeout(z,5));await put(a,[...(cur?cur.left:[]),...(oz>0?[oz]:[])]);}
   }catch(e){toast('Not saved: '+e.message);return;}
   lastUndo={id:added[added.length-1].id,was:last.name+', '+last.ounces+' oz',go:async()=>{
@@ -1506,9 +1513,9 @@ async function aiChange(last,a,oz,text){ // correct something already saved, wit
   invStatus('Heard: “'+text+'”');toast('Changed: '+a.name+', '+oz+' oz');renderInvCards();renderInvList();invTop();vanFill([a.id]);
 }
 window.aiUndo=()=>lastUndo&&lastUndo.go();
-function invTake(text){const both=(invCat||'frag')==='frag'&&aiAnswer(text);if(both){aiTake(both);return;}if((invCat||'frag')==='frag'&&aiWanted(text)){aiTake(text);return;}aiSeq++;invTakePlain(text);}
-function invTakePlain(text){
-  const cat=invCat||'frag',K=CATS[cat];let got,ven=null;
+function invTake(text){const both=(invCat||'frag')==='frag'&&aiAnswer(text);if(both){aiTake(both);return;}if((invCat||'frag')==='frag'&&aiWanted(text)){aiTake(text);return;}invTakePlain(text);}
+function invTakePlain(text,as){
+  const cat=as||invCat||'frag',K=CATS[cat];let got,ven=null;
   if(cat==='frag')got=parseSpeech(text);
   else{const v=saidVendor(text);ven=v.supplier;let t=v.rest;if(K.each){const k=takeSupplier(speechNorm(t));ven=ven||k.supplier;t=k.rest;}got=K.each?parseSupply(t):parseSpeech(t);}
   if(cat==='ship'&&got.length){const e=lookItems().find(a=>smallScore(invKey(got[0].name),a.name)>=.8);

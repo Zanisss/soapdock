@@ -1421,8 +1421,71 @@ function supField(cur,card){const L=supNames();if(cur&&!L.includes(cur))L.push(c
   return `<div class="field" style="margin:14px 0 0"><label>Supplier</label><select aria-label="Supplier" ${card?'':'id="bpSup"'} onchange="supPick(this,'${card||''}')">${['',...L].map(x=>`<option value="${esc(x)}" ${x===(cur||'')?'selected':''}>${esc(x||'Not sure')}</option>`).join('')}<option value="__">Other…</option></select><input aria-label="Supplier name" ${card?'':'id="bpSupO"'} placeholder="Supplier name" style="display:none;margin-top:8px" ${card?`onchange="invCard('${card}').supplier=this.value.trim();invKeep()"`:''}></div>`;}
 window.supPick=(el,card)=>{const o=el.value==='__',box=el.nextElementSibling;box.style.display=o?'block':'none';if(o)box.focus();if(card){invCard(card).supplier=o?box.value.trim():el.value;invKeep();}};
 const keepsSup=cat=>isIng(cat)||cat==='ship'; // these hold one supplier each; fragrances and micas come from the catalog with theirs
-function invTake(text){
-  const cat=invCat||'frag',K=CATS[cat];let got,ven=null;
+// -- Claude helps with whole sentences, corrections, and names nothing is close to. Plain counting never waits for it, and if it can't be reached the card comes up the usual way --
+const AI_FIX=/^(?:no|nope|wait|actually|correction|oops|sorry|scratch|change)\b|\bmake (?:that|it)\b|\bi meant\b|\binstead\b|\bonly (?:got|have)\b/i;
+const AI_TALK=/\b(?:i've|i have|we've|we have|i got|there's|there is|this is|these are|about|bottle|half of|quarter of|left|almost|nearly|maybe|little)\b/i;
+function aiWanted(text){
+  if(AI_FIX.test(text)||AI_TALK.test(text)||text.trim().split(/\s+/).length>11)return true;
+  const got=parseSpeech(text);if(!got.length)return true;
+  return got.some(g=>{const m=matchOils(g.name,g.supplier,'frag');return !m.list.length||(!m.pick&&nameScore(invKey(g.name),invKey(m.list[0].name))<.8);});
+}
+let lastUndo=null,aiAsk=null;
+// "4 ounces" right after "What size is the bottle?" is the answer, not a new amount: read both phrases together
+function aiAnswer(text){
+  const q=aiAsk;aiAsk=null;if(!q||Date.now()-q.at>90000||!invCards.some(c=>q.ids.includes(c.id)))return null;
+  if(text.toLowerCase().replace(/[^a-z ]/g,' ').split(/\s+/).some(w=>w&&!/^(it|its|s|is|was|a|an|the|in|that|thats|bottle|one|two|three|four|five|six|eight|ten|sixteen|twelve|ounces?|oz|size|about|i|think|yes|yeah|probably|pound)$/.test(w)))return null;
+  invCards=invCards.filter(c=>!q.ids.includes(c.id));return q.text+'. The bottle size is: '+text;
+}
+// what "that" means: the card still waiting, or else the newest thing saved today
+function aiLast(){
+  const c=invCards.find(x=>x.cat==='frag'&&!x.old);if(c){const a=c.pick&&itemOf(c.pick,'frag');return{card:c,name:a?a.name:c.name,supplier:a?a.supplier:c.supplier,ounces:c.oz===''?null:+c.oz};}
+  const r=onHandOf('frag').sort((a,b)=>b.created_at.localeCompare(a.created_at))[0];if(!r||localDay(r.created_at)!==localDay(new Date()))return null;
+  const b=Array.isArray(r.bottles)&&r.bottles.length?r.bottles:[r.oz];return{row:r,name:r.name,supplier:r.supplier,ounces:num(b[b.length-1])};
+}
+async function aiTake(text){
+  let last=aiLast();const t0=Date.now();invStatus('“'+text+'” Working it out…');
+  let r=null;try{const x=await Promise.race([sb.functions.invoke('voice-parse',{body:{text,mode:'think',last:last&&{name:last.name,supplier:last.supplier,ounces:last.ounces}}}),new Promise(z=>setTimeout(()=>z({error:{message:'slow'}}),7000))]);if(!x.error&&x.data&&!x.data.error)r=x.data;}catch(e){}
+  // she may have saved or thrown away that card, or said something else, while Claude was thinking
+  if(last&&last.card&&!invCards.includes(last.card)){const l=aiLast();last=l&&l.row&&l.name===last.name?l:null;}
+  if(last&&last.row){const l=onHandOf('frag').find(x=>countKey(x)===countKey(last.row));last=l&&l.id===last.row.id?last:null;}
+  const note=o=>{try{sb.from('voice_tests').insert({run:'app',said:text,got:o,score:'live',ms:Date.now()-t0,usage:r&&r.usage}).then(()=>{},()=>{});}catch(e){}}; // a log for tuning; it never gets in the way
+  if(!r||!(r.items||[]).length){note({fallback:true,say:r&&r.say});if(r&&r.say){invStatus(r.say);return;}invTakePlain(text,'frag');return;}
+  note({action:r.action,items:r.items.map(i=>({...i,oils:i.oils.map(o=>o.name+' | '+o.supplier)}))});
+  const toAdd=o=>ADDIN.find(a=>a.id===o.id);
+  r.items.forEach(i=>{if(i.supplier)i.supplier=saidVendor(speechNorm(i.supplier)).supplier||takeSupplier(speechNorm(i.supplier)).supplier||i.supplier;});
+  if(r.action==='change_last'&&last&&r.items.length===1){
+    const i=r.items[0],same=i.oils.find(o=>o.name===last.name&&o.supplier===(i.supplier||last.supplier)),o=same||(i.sure&&i.oils[0]),a=o&&toAdd(o),oz=i.ounces!=null?i.ounces:last.ounces;
+    if(a&&oz!=null){
+      if(last.card){const c=last.card;Object.assign(c,{name:a.name,supplier:a.supplier,pick:a.id,list:[a,...c.list.filter(x=>x.id!==a.id)],oz,guess:!!i.guessed,unit:'oz',supMiss:false,isNew:false});invStatus('Changed: '+a.name+', '+oz+' oz. Tap Save if that is right.');renderInvCards();return;}
+      await aiChange(last,a,oz,text);return;}
+  }
+  if(r.action==='change_last'&&!last&&!r.items.some(i=>i.oils.length||i.new_name)){invStatus('Heard “'+text+'” but not which oil. Say the name and the amount.');return;}
+  const fresh=r.items.map(i=>{let list=i.oils.map(toAdd).filter(Boolean);const n=list[0];if(!n&&i.new_name)list=matchOils(i.new_name,i.supplier,'frag').list; // nothing fits: still show the nearest ones
+    return{id:newCardId(),cat:'frag',heard:text,name:n?n.name:i.new_name||text,supplier:i.supplier,oz:i.ounces==null?'':i.ounces,guess:!!i.guessed,unit:'oz',list,pick:i.sure&&n?n.id:null,supMiss:!n||!!(i.supplier&&!list.some(x=>x.supplier===i.supplier)),isNew:false};});
+  flyClose();document.querySelectorAll('.lrow.on').forEach(e=>e.classList.remove('on'));placeCards(fresh,text,'frag');
+  if(r.say&&fresh.some(c=>c.oz==='')){invStatus(r.say);aiAsk={text,ids:fresh.map(c=>c.id),at:Date.now()};}
+}
+async function aiChange(last,a,oz,text){ // correct something already saved, with an Undo
+  const r=last.row,had=[...r.left],k=had.lastIndexOf(last.ounces),added=[],removed=[];if(k>=0)had.splice(k,1);else had.pop();
+  const put=async(it,bottles)=>{const {data,error}=await cntInsert({cat:'frag',addin_id:it.id,name:it.name,supplier:it.supplier||null,oz:r2(bottles.reduce((t,x)=>t+x,0)),bottles,heard:text});if(error)throw error;FCOUNT.push(data);added.push(data);};
+  try{
+    if(a.id===r.addin_id)await put(a,oz>0?[...had,oz]:had);
+    else{ // it was a different oil: take it off the wrong one first
+      const old=itemOf(r.addin_id,'frag');
+      if(had.length&&old)await put(old,had);else{const rows=FCOUNT.filter(x=>countKey(x)===countKey(r)&&localDay(x.created_at)===localDay(new Date())); // only today's: an earlier count of that oil comes back
+        for(const x of rows){const d=await sb.from('fragrance_counts').delete().eq('id',x.id);if(d.error)throw d.error;removed.push(x);}FCOUNT=FCOUNT.filter(x=>!rows.includes(x));}
+      const cur=invCurrent(a.id,'frag');await new Promise(z=>setTimeout(z,5));await put(a,[...(cur?cur.left:[]),...(oz>0?[oz]:[])]);}
+  }catch(e){toast('Not saved: '+e.message);return;}
+  lastUndo={id:added[added.length-1].id,was:last.name+', '+last.ounces+' oz',go:async()=>{
+    for(const x of added)await sb.from('fragrance_counts').delete().eq('id',x.id);FCOUNT=FCOUNT.filter(x=>!added.includes(x));
+    for(const x of removed){const {cat,...rec}=x;await sb.from('fragrance_counts').insert(rec);FCOUNT.push(x);}
+    lastUndo=null;toast('Put back');renderInvCards();renderInvList();}};
+  invStatus('Heard: “'+text+'”');toast('Changed: '+a.name+', '+oz+' oz');renderInvCards();renderInvList();invTop();vanFill([a.id]);
+}
+window.aiUndo=()=>lastUndo&&lastUndo.go();
+function invTake(text){const both=(invCat||'frag')==='frag'&&aiAnswer(text);if(both){aiTake(both);return;}if((invCat||'frag')==='frag'&&aiWanted(text)){aiTake(text);return;}invTakePlain(text);}
+function invTakePlain(text,as){
+  const cat=as||invCat||'frag',K=CATS[cat];let got,ven=null;
   if(cat==='frag')got=parseSpeech(text);
   else{const v=saidVendor(text);ven=v.supplier;let t=v.rest;if(K.each){const k=takeSupplier(speechNorm(t));ven=ven||k.supplier;t=k.rest;}got=K.each?parseSupply(t):parseSpeech(t);}
   if(cat==='ship'&&got.length){const e=lookItems().find(a=>smallScore(invKey(got[0].name),a.name)>=.8);
@@ -1434,6 +1497,9 @@ function invTake(text){
     let unit=g.unit||K.def||K.units[0],a=g.amt;
     if(a!=null&&!K.units.includes(unit)){a=r2(a*UO[unit]);unit='oz';}
     fresh.push({id:newCardId(),cat,heard:text,name:g.name,supplier:g.supplier,oz:a==null?'':a,unit,...matchOils(g.name,g.supplier,cat)});shipGuess(fresh[fresh.length-1]);});
+  placeCards(fresh,text,cat);
+}
+function placeCards(fresh,text,cat){
   // the newest goes on top. A leftover card goes away if it couldn't be saved as it was, or if this is the same thing said again; the rest wait below
   const again=c=>fresh.some(f=>f.pick?f.pick===c.pick:invKey(f.name)===invKey(c.name));
   invCards=fresh.concat(invCards.filter(c=>c.cat!==cat||((c.isNew||c.list.length)&&(c.oz!==''||c.look)&&!again(c))).map(c=>c.cat===cat?{...c,old:true}:c));
@@ -1755,7 +1821,7 @@ function renderInvCards(){
   $('#invCards').innerHTML=invCards.filter(c=>c.cat===invCat).map((c,i,all)=>{
     const K=CATS[c.cat],frag=c.cat==='frag',ship=!!K.each,cur=c.pick&&invCurrent(c.pick,c.cat);
     const opts=c.isNew?'':c.list.map(a=>`<div class="mrow${c.pick===a.id?' on':''}" onclick="invPick('${c.id}','${a.id}')"><div style="min-width:0;flex:1"><div class="nm">${esc(a.name)}</div>${frag||a.supplier?`<div class="dim mono" style="font-size:12px;margin-top:2px">${esc(a.supplier||'no supplier')}${a.type==='eo'?' · essential oil':''}</div>`:''}${pageLink(a,'View page')}</div><span class="chk"><span>✓</span></span></div>`).join('');
-    const nw=asNew(c),hint=c.isNew?`New item. Check the name, then save.`:nw?`${c.list.length?'Adding a new one. Check the name and supplier, then save it as new, or pick from the matches below.':'Not in SoapDock yet. Check the spelling, then save it as new.'}`:!c.list.length?(c.cat==='oils'?'SoapDock does not have this oil. Fix the name, or add it on the desktop under On Hand, because lye amounts depend on its details.':''):!c.pick?'Which one is it?':'';
+    const nw=asNew(c),hint=c.isNew?`New item. Check the name, then save.`:nw?`${c.list.length?'Adding a new one. Check the name and supplier, then save it as new, or pick from the matches below.':'Not in SoapDock yet. Check the spelling, then save it as new.'}`:!c.list.length?(c.cat==='oils'?'SoapDock does not have this oil. Fix the name, or add it on the desktop under On Hand, because lye amounts depend on its details.':''):!c.pick?(frag&&c.list.length>1&&c.list.filter(a=>invKey(a.name)===invKey(c.list[0].name)).length>1?'Which supplier is it from?':'Which one is it?'):'';
     const add=nw?'':c.isNew?(c.list.length||c.cat!=='ship'?`<button type="button" class="addin-add" style="width:100%" onclick="invNew('${c.id}',false)">‹ Back to the list</button>`:''):c.cat==='oils'?'':
       `<button type="button" class="addin-add" style="width:100%;margin-top:10px" onclick="invNew('${c.id}',true)">${c.pick?'+ Not listed, add as new':`+ Add “${esc(titled(c.name))}”${frag&&c.supplier?' from '+esc(c.supplier):''} as new`}</button>`;
     const off=cardReady(c)?'':'style="opacity:.45"',pk=c.pick&&itemOf(c.pick,c.cat),addTop=!c.pick; // nothing chosen yet: adding it as new is right under the question
@@ -1768,7 +1834,7 @@ function renderInvCards(){
       ${pk&&c.list.length>1&&!c.isNew?`<div style="font-size:17px;font-weight:600;margin-top:4px"><span style="color:var(--accent)">✓</span> ${esc(pk.name)}${pk.supplier&&!keepsSup(c.cat)?`<div class="dim mono" style="font-size:13px;font-weight:400;margin-top:2px">${esc(pk.supplier)}</div>`:''}</div>`:''}
       ${nw||keepsSup(c.cat)&&(c.pick||c.isNew)?supField(c.supplier!=null?c.supplier:(itemOf(c.pick,c.cat)||{}).supplier,c.id):''}
       ${ship&&c.isNew?`<div style="display:flex;gap:10px;margin-top:14px"><button type="button" class="mica-tag${c.look?'':' on'}" style="flex:1;font-family:var(--sans)" onclick="invHow('${c.id}',false)">Count them</button><button type="button" class="mica-tag${c.look?' on':''}" style="flex:1;font-family:var(--sans)" onclick="invHow('${c.id}',true)">Just eyeball it</button></div>${c.look?'<div class="dim" style="font-size:15px;margin:12px 0">No number to keep. Tap Running low when it looks low, and it goes on the restock list.</div>':`<label style="display:flex;align-items:center;gap:12px;font-size:16px;margin-top:16px"><input type="checkbox" ${c.per?'checked':''} onchange="invPer('${c.id}',this.checked)" style="width:26px;height:26px;accent-color:var(--accent)">Take one off for every shipped order</label>`}`:''}
-      <div class="field" style="margin:16px 0 12px;${c.isNew&&c.look?'display:none':''}"><label>${lbl}</label><div style="display:flex;gap:10px"><input id="oz-${c.id}" type="number" inputmode="decimal" step="any" min="0" value="${esc(String(c.oz))}" placeholder="${ship?'0':c.unit}" oninput="invOz('${c.id}',this.value)" style="flex:1;min-width:0;font-family:var(--mono);font-size:22px">${unit}</div></div>
+      <div class="field" style="margin:16px 0 12px;${c.isNew&&c.look?'display:none':''}"><label>${lbl}</label>${c.guess?`<div class="warn" id="gs-${c.id}" style="margin:0 0 10px">That is a guess from how you described it. Change it if it looks off.</div>`:''}<div style="display:flex;gap:10px"><input id="oz-${c.id}" type="number" inputmode="decimal" step="any" min="0" value="${esc(String(c.oz))}" placeholder="${ship?'0':c.unit}" oninput="invOz('${c.id}',this.value)" style="flex:1;min-width:0;font-family:var(--mono);font-size:22px">${unit}</div></div>
       ${cur?`<div class="dim mono" style="font-size:13px;margin-bottom:12px">Already counted: ${amt(c.cat,cur.onHand)}${ship?'':cur.left.length>1?' in '+bottleText(cur):' in 1 '+K.w}</div>`:''}
       <div class="row2">
         <button type="button" class="bigbtn inv-ghost" onclick="invDrop('${c.id}')">Discard</button>
@@ -1776,17 +1842,18 @@ function renderInvCards(){
       </div>
       ${cur?`<button type="button" class="bigbtn inv-ghost" id="ad-${c.id}" style="margin-top:10px;font-size:16px;${off?'opacity:.45':''}" onclick="invSave('${c.id}',false)">Start over: this is ${ship?'all of it':'the only '+K.w}</button>`:''}
       ${frag&&c.pick?`<div data-van="${c.pick}" style="margin-top:14px">${vanChip(c.pick)}</div>`:''}
-      ${opts?`<div style="margin-top:16px;border-top:1px solid var(--line);padding-top:10px">${c.list.length>1?`<div class="dim" style="font-size:14px;margin-bottom:4px">${c.pick?'All matches':'Matches'}</div>`:''}<div class="inv-opts">${opts}</div>${addTop?'':add}</div>`:''}
+      ${c.pick&&c.list.length>1&&!c.open&&!c.isNew?`<button type="button" onclick="invOpenList('${c.id}')" style="background:none;border:none;color:var(--accent);font-family:var(--sans);font-size:16px;padding:14px 0 4px;cursor:pointer">Not that one? See ${c.list.length-1} more</button>`:opts?`<div style="margin-top:16px;border-top:1px solid var(--line);padding-top:10px">${c.list.length>1?`<div class="dim" style="font-size:14px;margin-bottom:4px">${c.pick?'All matches':'Matches'}</div>`:''}<div class="inv-opts">${opts}</div>${addTop?'':add}</div>`:''}
     </div>`;}).join('');
 }
-window.invPick=(id,a)=>{const c=invCard(id),off=c.pick===a;c.pick=off?null:a;c.supMiss=false;renderInvCards();if(off)return;
+window.invOpenList=id=>{invCard(id).open=true;renderInvCards();};
+window.invPick=(id,a)=>{const c=invCard(id),off=c.pick===a;c.pick=off?null:a;c.open=false;c.supMiss=false;renderInvCards();if(off)return;
   // picked from low in the list: bring the amount and Save back into view
   const el=document.getElementById(id);if(el&&el.getBoundingClientRect().top<70)window.scrollTo({top:window.scrollY+el.getBoundingClientRect().top-70,behavior:'smooth'});
   if(c.cat==='frag')vanFill([a]);};
 window.invRename=(id,v)=>{const c=invCard(id),was=c.isNew;c.name=v.trim();const m=matchOils(c.name,c.supplier,c.cat);
   if(was&&!m.pick)m.isNew=true;Object.assign(c,m);shipGuess(c);if(c.isNew)c.pick=null;renderInvCards();if(c.pick&&c.cat==='frag')vanFill([c.pick]);};
 function cardBtns(c){['sv-','ad-'].forEach(p=>{const b=document.getElementById(p+c.id);if(b)b.style.opacity=cardReady(c)?'':.45;});}
-window.invOz=(id,v)=>{const c=invCard(id);c.oz=v;cardBtns(c);};
+window.invOz=(id,v)=>{const c=invCard(id);c.oz=v;if(c.guess){c.guess=false;const g=document.getElementById('gs-'+id);if(g)g.remove();}cardBtns(c);};
 window.invUnit=(id,u)=>{invCard(id).unit=u;invKeep();};
 window.invDrop=id=>{invCards=invCards.filter(c=>c.id!==id);renderInvCards();};
 window.invNew=(id,on)=>{const c=invCard(id);if(c.cat==='frag'){c.pick=null;c.supMiss=on;}else{c.isNew=on;c.pick=null;shipGuess(c);}renderInvCards();};
@@ -1840,11 +1907,11 @@ function renderLast(){
   const c=onHandOf(invCat).sort((a,b)=>b.created_at.localeCompare(a.created_at))[0];
   if(!c||localDay(c.created_at)!==t){box.innerHTML='';lastEdit=false;return;}
   const frag=c.cat==='frag',out=c.onHand<=0,b='width:auto;font-size:15px;padding:11px 18px';
-  box.innerHTML=`<div class="card" style="border-color:var(--accent)"><div style="display:flex;align-items:flex-start;gap:14px"><div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:600;color:var(--good)">✓ Saved</div><div style="font-size:20px;font-weight:700;line-height:1.3;margin-top:2px">${esc(c.name)}</div>${c.supplier||frag?`<div class="dim" style="font-size:15px;margin-top:2px">${esc(c.supplier||'no supplier')}</div>`:''}${bottleText(c)?`<div style="font-size:15px;margin-top:4px">${bottleText(c)}</div>`:''}</div><b class="mono" style="font-size:26px;white-space:nowrap;color:${out?'var(--bad)':'var(--txt)'}">${out?'Out':amt(c.cat,c.onHand)}</b></div>
+  box.innerHTML=`<div class="card" style="border-color:var(--accent)"><div style="display:flex;align-items:flex-start;gap:14px"><div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:600;color:var(--good)">${lastUndo&&lastUndo.id===c.id?'✓ Changed <span class="dim" style="font-weight:400">from '+esc(lastUndo.was)+'</span>':'✓ Saved'}</div><div style="font-size:20px;font-weight:700;line-height:1.3;margin-top:2px">${esc(c.name)}</div>${c.supplier||frag?`<div class="dim" style="font-size:15px;margin-top:2px">${esc(c.supplier||'no supplier')}</div>`:''}${bottleText(c)?`<div style="font-size:15px;margin-top:4px">${bottleText(c)}</div>`:''}</div><b class="mono" style="font-size:26px;white-space:nowrap;color:${out?'var(--bad)':'var(--txt)'}">${out?'Out':amt(c.cat,c.onHand)}</b></div>
     ${frag&&c.addin_id?`<div data-van="${c.addin_id}">${vanChip(c.addin_id)}</div>`:''}
     ${frag&&c.addin_id?`<div data-price="${c.addin_id}">${priceHTML(c.addin_id)}</div>`:''}
     ${pageLink(itemOf(c.addin_id,c.cat),'View page')}
-    ${lastEdit?`<div style="margin-top:14px">${bottlePanel(c)}</div>`:`<div style="display:flex;gap:10px;margin-top:14px"><button type="button" class="bigbtn inv-ghost" style="${b}" onclick="invLastEdit()">${keepsSup(c.cat)?'Edit':'Edit amount'}</button><button type="button" class="bigbtn inv-ghost" style="${b};color:var(--bad)" onclick="invDelete('${c.id}')">Delete</button></div>`}</div>`;
+    ${lastEdit?`<div style="margin-top:14px">${bottlePanel(c)}</div>`:`<div style="display:flex;gap:10px;margin-top:14px">${lastUndo&&lastUndo.id===c.id?`<button type="button" class="bigbtn inv-ghost" style="${b};color:var(--warn)" onclick="aiUndo()">Undo</button>`:''}<button type="button" class="bigbtn inv-ghost" style="${b}" onclick="invLastEdit()">${keepsSup(c.cat)?'Edit':'Edit amount'}</button><button type="button" class="bigbtn inv-ghost" style="${b};color:var(--bad)" onclick="invDelete('${c.id}')">Delete</button></div>`}</div>`;
 }
 // today's price on the saved card. The card shows at once; the price drops in when the supplier answers
 const priceAsked=new Set();
